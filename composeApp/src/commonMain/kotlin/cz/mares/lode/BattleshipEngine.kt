@@ -185,7 +185,7 @@ object BattleshipEngine {
             BotDifficulty.NOVACEK -> emptyCells[random.nextInt(emptyCells.size)]
             BotDifficulty.LOVEC -> chooseHunterShot(marksOnPlayer, emptyCells, activeHits, random)
             BotDifficulty.ADMIRAL -> chooseAdmiralShot(
-                marksOnPlayer = marksOnPlayer,
+                marks = marksOnPlayer,
                 emptyCells = emptyCells,
                 activeHits = activeHits,
                 remainingKinds = remainingUnsunkKinds(playerFleetForCountOnly, marksOnPlayer),
