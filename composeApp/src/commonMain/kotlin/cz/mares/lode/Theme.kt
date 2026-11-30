@@ -5,9 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 @Immutable
@@ -33,10 +33,10 @@ data class PaperPalette(
 
 private val LightPaperPalette = PaperPalette(
     paperBackground = Color(0xFFFCFBF7),
-    gridLine = Color(0xFFBBD4EE),
-    gridMajorLine = Color(0xFF8BB5E0),
-    marginLine = Color(0xFFE89B9B),
-    axisText = Color(0xFF2C4A6E),
+    gridLine = Color(0xFFAECBE8),
+    gridMajorLine = Color(0xFF75A2D1),
+    marginLine = Color(0xFFE58A8A),
+    axisText = Color(0xFF234163),
     penBlue = Color(0xFF17469E),
     penShipFill = Color(0x2417469E),
     hitRed = Color(0xFFD32F2F),
@@ -52,18 +52,18 @@ private val LightPaperPalette = PaperPalette(
 )
 
 private val DarkPaperPalette = PaperPalette(
-    paperBackground = Color(0xFF0E1A2B),
-    gridLine = Color(0xFF1F3654),
-    gridMajorLine = Color(0xFF2E4F7A),
-    marginLine = Color(0xFF6E3542),
-    axisText = Color(0xFF9AB8DB),
+    paperBackground = Color(0xFF0D1829),
+    gridLine = Color(0xFF28466C),
+    gridMajorLine = Color(0xFF4371A8),
+    marginLine = Color(0xFF8C3B4D),
+    axisText = Color(0xFFB8D0EB),
     penBlue = Color(0xFF64B5F6),
     penShipFill = Color(0x2E42A5F5),
     hitRed = Color(0xFFFF5252),
     hitFill = Color(0x33FF5252),
     sunkFill = Color(0x47FF1744),
     missDot = Color(0xFF81D4FA),
-    haloTick = Color(0xFF4F6B8E),
+    haloTick = Color(0xFF5D7FA8),
     validGreen = Color(0xFF4ADE80),
     validFill = Color(0x334ADE80),
     conflictRed = Color(0xFFFF5252),

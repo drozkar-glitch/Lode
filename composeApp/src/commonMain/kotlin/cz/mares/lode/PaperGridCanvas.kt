@@ -45,63 +45,85 @@ fun PaperGridBoard(
 ) {
     val palette = LocalPaperPalette.current
     val letters = listOf("A", "B", "C", "D", "E", "F", "G", "H", "I", "J")
+    val labelColWidth = 24.dp
+    val labelRowHeight = 18.dp
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
-            .widthIn(max = 520.dp)
+            .widthIn(max = 500.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(palette.paperBackground)
             .border(1.5.dp, palette.gridMajorLine, RoundedCornerShape(16.dp))
             .padding(6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Spacer(modifier = Modifier.width(24.dp))
-            letters.forEach { letter ->
-                Text(
-                    text = letter,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.axisText
-                )
-            }
-        }
+        val gridSide = (maxWidth - labelColWidth).coerceAtLeast(140.dp)
 
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.width(24.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Horni popisky sloupcu A..J presne zarovnane nad kazde policko
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(labelRowHeight),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                for (row in 1..GRID_SIZE) {
+                Spacer(modifier = Modifier.width(labelColWidth))
+                letters.forEach { letter ->
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$row",
+                            text = letter,
+                            textAlign = TextAlign.Center,
                             fontSize = 11.sp,
+                            lineHeight = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             fontWeight = FontWeight.Bold,
-                            color = palette.axisText,
-                            lineHeight = 14.sp
+                            color = palette.axisText
                         )
                     }
                 }
             }
 
-            BoxWithConstraints(
+            Spacer(modifier = Modifier.height(2.dp))
+
+            // Levy sloupec 1..10 se shodnou vyskou gridSide jako ctvercovy Canvas
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .aspectRatio(1f)
+                    .fillMaxWidth()
+                    .height(gridSide),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(
+                    modifier = Modifier
+                        .width(labelColWidth)
+                        .height(gridSide)
+                ) {
+                    for (row in 1..GRID_SIZE) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$row",
+                                textAlign = TextAlign.Center,
+                                fontSize = 11.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.axisText
+                            )
+                        }
+                    }
+                }
+
                 val tapMod = if (onCellTap != null) {
                     Modifier.pointerInput(onCellTap) {
                         detectTapGestures { offset ->
@@ -120,7 +142,8 @@ fun PaperGridBoard(
 
                 Canvas(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxHeight()
                         .onGloballyPositioned { coords ->
                             if (onGridRectChanged != null) {
                                 val p = coords.positionInRoot()
@@ -141,9 +164,9 @@ fun PaperGridBoard(
 
                     // Sesitovy okraj
                     drawLine(
-                        color = palette.marginLine.copy(alpha = 0.45f),
-                        start = Offset(2f, 0f),
-                        end = Offset(2f, size.height),
+                        color = palette.marginLine.copy(alpha = 0.5f),
+                        start = Offset(1.5f, 0f),
+                        end = Offset(1.5f, size.height),
                         strokeWidth = 2f
                     )
 
@@ -152,7 +175,7 @@ fun PaperGridBoard(
                         val pos = i * cell
                         val isMajor = (i == 0 || i == 5 || i == GRID_SIZE)
                         val lineCol = if (isMajor) palette.gridMajorLine else palette.gridLine
-                        val strokeW = if (isMajor) 1.8f else 1.1f
+                        val strokeW = if (isMajor) 1.9f else 1.15f
 
                         drawLine(
                             color = lineCol,
@@ -294,7 +317,6 @@ private fun DrawScope.drawPenShip(
             size = Size(cell, cell)
         )
 
-        // Rucni sikme srafovani propiskou uvnitr policka lodi
         drawLine(
             color = strokeColor.copy(alpha = 0.42f),
             start = Offset(left + cell * 0.15f, top + cell * 0.55f),
@@ -317,7 +339,6 @@ private fun DrawScope.drawPenShip(
             cap = StrokeCap.Round
         )
 
-        // Vnejsi obrys spojeneho trupu lodi (vcetne tvaru T)
         if (Coord(c.x, c.y - 1) !in cellSet) {
             drawLine(
                 color = strokeColor,
@@ -447,7 +468,6 @@ fun DiceFaceCanvas(
 ) {
     Canvas(modifier = Modifier.size(sizeDp)) {
         val r = size.width * 0.2f
-        // Jemny 3D stin kostky
         drawRoundRect(
             color = accent.copy(alpha = 0.25f),
             topLeft = Offset(3f, 5f),

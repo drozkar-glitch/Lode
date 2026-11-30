@@ -19,8 +19,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private fun dockShortLabel(kind: ShipKind): String = when (kind) {
+    ShipKind.CRUISER_T -> "Tvar T"
+    ShipKind.DESTROYER_3 -> "3 pole"
+    ShipKind.FRIGATE_2 -> "2 pole"
+    ShipKind.SUBMARINE_1 -> "1 pole"
+}
 
 @Composable
 fun PlacementScreen(
@@ -30,17 +38,21 @@ fun PlacementScreen(
 ) {
     val palette = LocalPaperPalette.current
     val templates = remember { defaultFleetTemplates() }
+    val scrollState = rememberScrollState()
 
     var placedShips by remember { mutableStateOf<List<PlacedShip>>(emptyList()) }
     var selectedItemId by remember { mutableStateOf<String?>(templates.first().id) }
     var dockRotation by remember { mutableStateOf(0) }
     var statusMessage by remember {
-        mutableStateOf("Přetáhni lodě z doku na čtverečkovaný papír (nebo klepni na loď a na pole).")
+        mutableStateOf("Přetáhni loď z doku na papír nebo klepni na loď a na cílové pole.")
     }
     var statusIsError by remember { mutableStateOf(false) }
 
     var gridRectInRoot by remember { mutableStateOf(Rect.Zero) }
     var draggingShip by remember { mutableStateOf<PlacedShip?>(null) }
+
+    val latestPlacedShips by rememberUpdatedState(placedShips)
+    val latestGridRect by rememberUpdatedState(gridRectInRoot)
 
     val conflictingIds = remember(placedShips) {
         BattleshipEngine.findConflictingShipIds(placedShips)
@@ -56,21 +68,22 @@ fun PlacementScreen(
         rotation: Int,
         fingerRoot: Offset
     ): PlacedShip? {
-        if (gridRectInRoot.width <= 0f || gridRectInRoot.height <= 0f) return null
-        val cellW = gridRectInRoot.width / GRID_SIZE.toFloat()
-        val cellH = gridRectInRoot.height / GRID_SIZE.toFloat()
-        val marginX = cellW * 0.6f
-        val marginY = cellH * 0.6f
+        val rect = latestGridRect
+        if (rect.width <= 0f || rect.height <= 0f) return null
+        val cellW = rect.width / GRID_SIZE.toFloat()
+        val cellH = rect.height / GRID_SIZE.toFloat()
+        val marginX = cellW * 0.7f
+        val marginY = cellH * 0.7f
         if (
-            fingerRoot.x < gridRectInRoot.left - marginX ||
-            fingerRoot.x > gridRectInRoot.right + marginX ||
-            fingerRoot.y < gridRectInRoot.top - marginY ||
-            fingerRoot.y > gridRectInRoot.bottom + marginY
+            fingerRoot.x < rect.left - marginX ||
+            fingerRoot.x > rect.right + marginX ||
+            fingerRoot.y < rect.top - marginY ||
+            fingerRoot.y > rect.bottom + marginY
         ) {
             return null
         }
-        val relX = fingerRoot.x - gridRectInRoot.left
-        val relY = fingerRoot.y - gridRectInRoot.top
+        val relX = fingerRoot.x - rect.left
+        val relY = fingerRoot.y - rect.top
         val hoverX = (relX / cellW).toInt().coerceIn(0, GRID_SIZE - 1)
         val hoverY = (relY / cellH).toInt().coerceIn(0, GRID_SIZE - 1)
         val spanW = item.kind.spanWidth(rotation)
@@ -122,23 +135,24 @@ fun PlacementScreen(
         }
     }
 
-    val boardDragModifier = Modifier.pointerInput(placedShips, gridRectInRoot) {
+    val boardDragModifier = Modifier.pointerInput(Unit) {
         var draggedOrigin: PlacedShip? = null
         var fingerInRoot = Offset.Zero
         detectDragGestures(
             onDragStart = { localOffset ->
-                if (gridRectInRoot.width <= 0f) return@detectDragGestures
+                val rect = latestGridRect
+                if (rect.width <= 0f) return@detectDragGestures
                 val cellW = size.width.toFloat() / GRID_SIZE.toFloat()
                 val cellH = size.height.toFloat() / GRID_SIZE.toFloat()
                 val cx = (localOffset.x / cellW).toInt().coerceIn(0, GRID_SIZE - 1)
                 val cy = (localOffset.y / cellH).toInt().coerceIn(0, GRID_SIZE - 1)
-                val hit = placedShips.firstOrNull { it.cells().contains(Coord(cx, cy)) }
+                val hit = latestPlacedShips.firstOrNull { it.cells().contains(Coord(cx, cy)) }
                 if (hit != null) {
                     draggedOrigin = hit
                     selectedItemId = hit.id
                     fingerInRoot = Offset(
-                        gridRectInRoot.left + localOffset.x,
-                        gridRectInRoot.top + localOffset.y
+                        rect.left + localOffset.x,
+                        rect.top + localOffset.y
                     )
                     draggingShip = hit
                 }
@@ -156,8 +170,9 @@ fun PlacementScreen(
                 draggedOrigin = null
                 draggingShip = null
                 if (origin != null) {
+                    val current = latestPlacedShips
                     if (preview != null) {
-                        val updated = placedShips.filter { it.id != origin.id } + preview
+                        val updated = current.filter { it.id != origin.id } + preview
                         placedShips = updated
                         val conflicts = BattleshipEngine.findConflictingShipIds(updated)
                         if (conflicts.isNotEmpty()) {
@@ -168,8 +183,7 @@ fun PlacementScreen(
                             statusIsError = false
                         }
                     } else {
-                        // Pretazeni mimo mrizku vrati lod zpet do doku
-                        placedShips = placedShips.filter { it.id != origin.id }
+                        placedShips = current.filter { it.id != origin.id }
                         statusMessage = "${origin.kind.title} vrácena zpět do přístavního doku."
                         statusIsError = false
                     }
@@ -182,321 +196,386 @@ fun PlacementScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            OutlinedButton(
-                onClick = onBack,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("← Zpět")
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "Rozmístění flotily (${placedShips.size}/10)",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-                Text(
-                    text = modeSubtitle,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isPortrait = maxHeight >= maxWidth
+        val boardMaxWidth = if (isPortrait) {
+            val availableForBoard = (maxHeight - 332.dp).coerceAtLeast(260.dp)
+            minOf(maxWidth, availableForBoard)
+        } else {
+            minOf(maxWidth, 420.dp)
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState, enabled = draggingShip == null)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text("← Zpět", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "Rozmístění flotily (${placedShips.size}/10)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = modeSubtitle,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
-        PaperGridBoard(
-            ships = if (draggingShip != null) {
-                placedShips.filter { it.id != draggingShip?.id }
-            } else {
-                placedShips
-            },
-            showAllShips = true,
-            marks = remember { BattleshipEngine.emptyMarks() },
-            selectedShipId = selectedItemId,
-            conflictingShipIds = conflictingIds,
-            previewShip = draggingShip,
-            previewValid = previewValid,
-            onGridRectChanged = { gridRectInRoot = it },
-            canvasGestureModifier = boardDragModifier,
-            onCellTap = { tapped ->
-                val clickedExisting = placedShips.firstOrNull { it.cells().contains(tapped) }
-                if (clickedExisting != null) {
-                    if (selectedItemId == clickedExisting.id && clickedExisting.kind.rotatable) {
-                        rotateSelected90()
-                    } else {
-                        selectedItemId = clickedExisting.id
-                        statusMessage = "Vybrána ${clickedExisting.kind.title} — klepni znovu pro otočení o 90° nebo přetáhni."
-                        statusIsError = false
-                    }
+            Spacer(modifier = Modifier.height(6.dp))
+
+            PaperGridBoard(
+                modifier = Modifier.widthIn(max = boardMaxWidth),
+                ships = if (draggingShip != null) {
+                    placedShips.filter { it.id != draggingShip?.id }
                 } else {
-                    val selId = selectedItemId
-                    val tmpl = templates.firstOrNull { it.id == selId }
-                    if (tmpl != null) {
-                        val existing = placedShips.firstOrNull { it.id == tmpl.id }
-                        val rot = existing?.rotation ?: if (tmpl.kind.rotatable) dockRotation else 0
-                        val spanW = tmpl.kind.spanWidth(rot)
-                        val spanH = tmpl.kind.spanHeight(rot)
-                        val ax = (tapped.x - spanW / 2).coerceIn(0, GRID_SIZE - spanW)
-                        val ay = (tapped.y - spanH / 2).coerceIn(0, GRID_SIZE - spanH)
-                        val newShip = PlacedShip(tmpl.id, tmpl.kind, ax, ay, rot)
-                        val updated = placedShips.filter { it.id != tmpl.id } + newShip
-                        placedShips = updated
-                        val conflicts = BattleshipEngine.findConflictingShipIds(updated)
-                        if (conflicts.isNotEmpty()) {
-                            statusMessage = "Pozor kolize! Lodě se nesmí dotýkat stranou ani rohem."
-                            statusIsError = true
+                    placedShips
+                },
+                showAllShips = true,
+                marks = remember { BattleshipEngine.emptyMarks() },
+                selectedShipId = selectedItemId,
+                conflictingShipIds = conflictingIds,
+                previewShip = draggingShip,
+                previewValid = previewValid,
+                onGridRectChanged = { gridRectInRoot = it },
+                canvasGestureModifier = boardDragModifier,
+                onCellTap = { tapped ->
+                    val clickedExisting = placedShips.firstOrNull { it.cells().contains(tapped) }
+                    if (clickedExisting != null) {
+                        if (selectedItemId == clickedExisting.id && clickedExisting.kind.rotatable) {
+                            rotateSelected90()
                         } else {
-                            statusMessage = "${tmpl.kind.title} umístěna (${Coord(ax, ay).label()})."
+                            selectedItemId = clickedExisting.id
+                            statusMessage = "Vybrána ${clickedExisting.kind.title} — klepni znovu pro otočení o 90° nebo přetáhni."
                             statusIsError = false
-                            if (existing == null) {
-                                selectNextUnplaced(updated)
+                        }
+                    } else {
+                        val selId = selectedItemId
+                        val tmpl = templates.firstOrNull { it.id == selId }
+                        if (tmpl != null) {
+                            val existing = placedShips.firstOrNull { it.id == tmpl.id }
+                            val rot = existing?.rotation ?: if (tmpl.kind.rotatable) dockRotation else 0
+                            val spanW = tmpl.kind.spanWidth(rot)
+                            val spanH = tmpl.kind.spanHeight(rot)
+                            val ax = (tapped.x - spanW / 2).coerceIn(0, GRID_SIZE - spanW)
+                            val ay = (tapped.y - spanH / 2).coerceIn(0, GRID_SIZE - spanH)
+                            val newShip = PlacedShip(tmpl.id, tmpl.kind, ax, ay, rot)
+                            val updated = placedShips.filter { it.id != tmpl.id } + newShip
+                            placedShips = updated
+                            val conflicts = BattleshipEngine.findConflictingShipIds(updated)
+                            if (conflicts.isNotEmpty()) {
+                                statusMessage = "Pozor kolize! Lodě se nesmí dotýkat stranou ani rohem."
+                                statusIsError = true
+                            } else {
+                                statusMessage = "${tmpl.kind.title} umístěna (${Coord(ax, ay).label()})."
+                                statusIsError = false
+                                if (existing == null) {
+                                    selectNextUnplaced(updated)
+                                }
                             }
                         }
                     }
                 }
-            }
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Informacni prouzek kontroly kolizi
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = if (statusIsError || conflictingIds.isNotEmpty()) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            }
-        ) {
-            Text(
-                text = statusMessage,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                fontSize = 13.sp,
-                color = if (statusIsError || conflictingIds.isNotEmpty()) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
             )
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-        // Ovladaci tlacitka doku (otoceni 90, odebrani, nahodne, vycistit)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = { rotateSelected90() },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp)
+            // Kompaktni stavovy prouzek
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = if (statusIsError || conflictingIds.isNotEmpty()) {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                }
             ) {
-                Text("↻ Otočit 90°", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = {
-                    val randomFleet = BattleshipEngine.generateRandomFleet()
-                    if (randomFleet.isNotEmpty()) {
-                        placedShips = randomFleet
-                        selectedItemId = randomFleet.first().id
-                        statusMessage = "Flotila 10 lodí rozmístěna. Zkontroluj rozestavení a uzamkni flotilu."
-                        statusIsError = false
-                    }
-                },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("🎲 Náhodně", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = {
-                    placedShips = emptyList()
-                    selectedItemId = templates.first().id
-                    dockRotation = 0
-                    statusMessage = "Papír vyčištěn. Všech 10 lodí čeká v doku."
-                    statusIsError = false
-                },
-                modifier = Modifier.heightIn(min = 48.dp),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("Vyčistit", fontSize = 13.sp)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Pristavni dok 10 lodi s podporou pretazeni na mrizku
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = "Přístavní dok (přetáhni loď na papír):",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    text = statusMessage,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (statusIsError || conflictingIds.isNotEmpty()) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+            }
 
-                val rows = templates.chunked(5)
-                rows.forEachIndexed { rIdx, rowItems ->
-                    if (rIdx > 0) Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        rowItems.forEach { item ->
-                            val placed = placedShips.firstOrNull { it.id == item.id }
-                            val isSelected = selectedItemId == item.id
-                            val inConflict = item.id in conflictingIds
-                            val chipRot = placed?.rotation ?: if (item.kind.rotatable) dockRotation else 0
-                            var chipRootPos by remember { mutableStateOf(Offset.Zero) }
+            Spacer(modifier = Modifier.height(6.dp))
 
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(58.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        when {
-                                            inConflict -> palette.conflictFill
-                                            placed != null -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                            isSelected -> MaterialTheme.colorScheme.primaryContainer
-                                            else -> MaterialTheme.colorScheme.surfaceVariant
-                                        }
-                                    )
-                                    .border(
-                                        width = if (isSelected || inConflict) 2.dp else 1.dp,
-                                        color = when {
-                                            inConflict -> palette.conflictRed
-                                            isSelected -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                                        },
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .onGloballyPositioned { chipRootPos = it.positionInRoot() }
-                                    .pointerInput(item.id, chipRot, gridRectInRoot, placedShips) {
-                                        var fingerInRoot = Offset.Zero
-                                        detectDragGestures(
-                                            onDragStart = { startOffset ->
-                                                selectedItemId = item.id
-                                                fingerInRoot = chipRootPos + startOffset
-                                                draggingShip = computeSnappedShip(item, chipRot, fingerInRoot)
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                fingerInRoot += dragAmount
-                                                draggingShip = computeSnappedShip(item, chipRot, fingerInRoot)
-                                            },
-                                            onDragEnd = {
-                                                val preview = draggingShip
-                                                draggingShip = null
-                                                if (preview != null) {
-                                                    val updated = placedShips.filter { it.id != item.id } + preview
-                                                    placedShips = updated
-                                                    val conflicts = BattleshipEngine.findConflictingShipIds(updated)
-                                                    if (conflicts.isNotEmpty()) {
-                                                        statusMessage = "Pozor kolize! Lodě se nesmí dotýkat stranou ani rohem."
-                                                        statusIsError = true
-                                                    } else {
-                                                        statusMessage = "${item.kind.title} zakotvena na ${Coord(preview.anchorX, preview.anchorY).label()}."
-                                                        statusIsError = false
-                                                        selectNextUnplaced(updated)
-                                                    }
-                                                }
-                                            },
-                                            onDragCancel = {
-                                                draggingShip = null
+            // 3 jednoradkova tlacitka shodne vysky a sirky bez zalamovani
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { rotateSelected90() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = "↻ Otočit 90°",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val randomFleet = BattleshipEngine.generateRandomFleet()
+                        if (randomFleet.isNotEmpty()) {
+                            placedShips = randomFleet
+                            selectedItemId = randomFleet.first().id
+                            statusMessage = "Flotila 10 lodí rozmístěna. Zkontroluj pozice a uzamkni flotilu."
+                            statusIsError = false
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = "🎲 Náhodně",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        placedShips = emptyList()
+                        selectedItemId = templates.first().id
+                        dockRotation = 0
+                        statusMessage = "Papír vyčištěn. Všech 10 lodí čeká v doku."
+                        statusIsError = false
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = "Vyčistit",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Pristavni dok 10 lodi s podporou pretazeni na mrizku
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "Přístavní dok (přetáhni loď na papír):",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val rows = templates.chunked(5)
+                    rows.forEachIndexed { rIdx, rowItems ->
+                        if (rIdx > 0) Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowItems.forEach { item ->
+                                val placed = placedShips.firstOrNull { it.id == item.id }
+                                val isSelected = selectedItemId == item.id
+                                val inConflict = item.id in conflictingIds
+                                val chipRot = placed?.rotation ?: if (item.kind.rotatable) dockRotation else 0
+                                val latestChipRot by rememberUpdatedState(chipRot)
+                                var chipRootPos by remember { mutableStateOf(Offset.Zero) }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(
+                                            when {
+                                                inConflict -> palette.conflictFill
+                                                placed != null -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                                isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                                else -> MaterialTheme.colorScheme.surfaceVariant
                                             }
                                         )
+                                        .border(
+                                            width = if (isSelected || inConflict) 2.dp else 1.dp,
+                                            color = when {
+                                                inConflict -> palette.conflictRed
+                                                isSelected -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                            },
+                                            shape = RoundedCornerShape(11.dp)
+                                        )
+                                        .onGloballyPositioned { chipRootPos = it.positionInRoot() }
+                                        .pointerInput(item.id) {
+                                            var fingerInRoot = Offset.Zero
+                                            var activeRot = 0
+                                            detectDragGestures(
+                                                onDragStart = { startOffset ->
+                                                    selectedItemId = item.id
+                                                    activeRot = latestChipRot
+                                                    fingerInRoot = chipRootPos + startOffset
+                                                    draggingShip = computeSnappedShip(item, activeRot, fingerInRoot)
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    fingerInRoot += dragAmount
+                                                    draggingShip = computeSnappedShip(item, activeRot, fingerInRoot)
+                                                },
+                                                onDragEnd = {
+                                                    val preview = draggingShip
+                                                    draggingShip = null
+                                                    if (preview != null) {
+                                                        val updated = latestPlacedShips.filter { it.id != item.id } + preview
+                                                        placedShips = updated
+                                                        val conflicts = BattleshipEngine.findConflictingShipIds(updated)
+                                                        if (conflicts.isNotEmpty()) {
+                                                            statusMessage = "Pozor kolize! Lodě se nesmí dotýkat stranou ani rohem."
+                                                            statusIsError = true
+                                                        } else {
+                                                            statusMessage = "${item.kind.title} zakotvena na ${Coord(preview.anchorX, preview.anchorY).label()}."
+                                                            statusIsError = false
+                                                            selectNextUnplaced(updated)
+                                                        }
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    draggingShip = null
+                                                }
+                                            )
+                                        }
+                                        .clickable {
+                                            selectedItemId = item.id
+                                            statusMessage = if (placed != null) {
+                                                "${item.kind.title} je na ${Coord(placed.anchorX, placed.anchorY).label()}. Klepni na Otočit 90° nebo ji přetáhni."
+                                            } else {
+                                                "Vybrána ${item.kind.title} — přetáhni ji na papír nebo klepni na cílové pole."
+                                            }
+                                            statusIsError = false
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        ShipSilhouetteMini(
+                                            kind = item.kind,
+                                            rotation = chipRot,
+                                            cellDp = 9.5.dp,
+                                            tint = when {
+                                                inConflict -> palette.conflictRed
+                                                placed != null -> palette.penBlue.copy(alpha = 0.45f)
+                                                else -> palette.penBlue
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = if (placed != null) {
+                                                "✓ ${Coord(placed.anchorX, placed.anchorY).label()}"
+                                            } else {
+                                                dockShortLabel(item.kind)
+                                            },
+                                            fontSize = 10.sp,
+                                            lineHeight = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                                    .clickable {
-                                        selectedItemId = item.id
-                                        statusMessage = if (placed != null) {
-                                            "${item.kind.title} je na ${Coord(placed.anchorX, placed.anchorY).label()}. Klepni na Otočit 90° nebo ji přetáhni."
-                                        } else {
-                                            "Vybrána ${item.kind.title} — přetáhni ji na papír nebo klepni na cílové pole."
-                                        }
-                                        statusIsError = false
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    ShipSilhouetteMini(
-                                        kind = item.kind,
-                                        rotation = chipRot,
-                                        cellDp = 11.dp,
-                                        tint = when {
-                                            inConflict -> palette.conflictRed
-                                            placed != null -> palette.penBlue.copy(alpha = 0.45f)
-                                            else -> palette.penBlue
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = if (placed != null) "✓ ${Coord(placed.anchorX, placed.anchorY).label()}" else item.kind.code,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-        // Rucni kontrola kolizi a uzamceni pozic
-        Button(
-            onClick = {
-                if (placedShips.size < templates.size) {
-                    val missing = templates.size - placedShips.size
-                    statusMessage = "V doku ještě zbývá umístit $missing lodí!"
-                    statusIsError = true
-                    return@Button
-                }
-                val conflicts = BattleshipEngine.findConflictingShipIds(placedShips)
-                if (conflicts.isNotEmpty()) {
-                    statusMessage = "Kontrola kolizí neprošla: červeně označené lodě se dotýkají stranou nebo rohem!"
-                    statusIsError = true
-                    return@Button
-                }
-                if (!BattleshipEngine.isCompleteValidFleet(placedShips)) {
-                    statusMessage = "Některá loď přesahuje mimo čtverečkovaný papír."
-                    statusIsError = true
-                    return@Button
-                }
-                onFleetLocked(placedShips)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 54.dp),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text(
-                text = "✓ Zkontrolovat kolize a uzamknout flotilu",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
+            // Rucni kontrola kolizi a uzamceni pozic
+            Button(
+                onClick = {
+                    if (placedShips.size < templates.size) {
+                        val missing = templates.size - placedShips.size
+                        statusMessage = "V doku ještě zbývá umístit $missing lodí!"
+                        statusIsError = true
+                        return@Button
+                    }
+                    val conflicts = BattleshipEngine.findConflictingShipIds(placedShips)
+                    if (conflicts.isNotEmpty()) {
+                        statusMessage = "Kontrola kolizí neprošla: červeně označené lodě se dotýkají stranou nebo rohem!"
+                        statusIsError = true
+                        return@Button
+                    }
+                    if (!BattleshipEngine.isCompleteValidFleet(placedShips)) {
+                        statusMessage = "Některá loď přesahuje mimo čtverečkovaný papír."
+                        statusIsError = true
+                        return@Button
+                    }
+                    onFleetLocked(placedShips)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = "✓ Zkontrolovat kolize a uzamknout flotilu",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

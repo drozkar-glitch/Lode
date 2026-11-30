@@ -8,8 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -31,7 +33,7 @@ fun BotBattleScreen(
     var marksOnBot by remember { mutableStateOf(BattleshipEngine.emptyMarks()) }
     var marksOnPlayer by remember { mutableStateOf(BattleshipEngine.emptyMarks()) }
 
-    var phase by remember { mutableStateOf("dice") } // dice | battle | finished
+    var phase by remember { mutableStateOf("dice") }
     var isRollingDice by remember { mutableStateOf(false) }
     var playerDice by remember { mutableStateOf(1) }
     var botDice by remember { mutableStateOf(1) }
@@ -46,7 +48,6 @@ fun BotBattleScreen(
     var playerWon by remember { mutableStateOf(false) }
     var resultSaved by remember { mutableStateOf(false) }
 
-    // Tah AI bota (pokracuje pri zasahu podle pravidla zasah = strilis znovu)
     LaunchedEffect(phase, isPlayerTurn) {
         if (phase == "battle" && !isPlayerTurn) {
             delay(550L)
@@ -101,7 +102,7 @@ fun BotBattleScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -111,19 +112,23 @@ fun BotBattleScreen(
         ) {
             OutlinedButton(
                 onClick = onExit,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                modifier = Modifier.heightIn(min = 40.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
-                Text("← Ukončit")
+                Text("← Ukončit", fontSize = 13.sp, maxLines = 1, softWrap = false)
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "Soupeř: ${difficulty.title}",
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         if (phase == "dice") {
             Card(
@@ -210,29 +215,29 @@ fun BotBattleScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp),
+                            .height(52.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Text(
                             text = if (isRollingDice) "Kostky se kutálí..." else "🎲 Hodit kostkou",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
         } else {
-            // Stavovy panel bitvy + mini nahled vlastniho papiru
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -246,70 +251,51 @@ fun BotBattleScreen(
                                 else -> "⏳ Střílí ${difficulty.title}..."
                             },
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (isPlayerTurn || playerWon) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             }
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = battleBanner,
                             fontSize = 12.sp,
+                            lineHeight = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Lodě soupeře: $enemyRemaining/10  •  Moje lodě: $myRemaining/10",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = "Lodě soupeře: $enemyRemaining/10  •  Moje: $myRemaining/10",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        MiniPaperRadar(ships = playerFleet, marks = marksOnPlayer, sizeDp = 78.dp)
+                        MiniPaperRadar(ships = playerFleet, marks = marksOnPlayer, sizeDp = 72.dp)
                         Text("Můj papír", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Prepinac pohledu na celou sirku (Souperovo more / Moje flotila)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val enemyBtnColors = if (viewingEnemyPaper) {
-                    ButtonDefaults.buttonColors()
-                } else {
-                    ButtonDefaults.outlinedButtonColors()
-                }
-                Button(
-                    onClick = { viewingEnemyPaper = true },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = enemyBtnColors
-                ) {
-                    Text("🎯 Papír soupeře", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                val ownBtnColors = if (!viewingEnemyPaper) {
-                    ButtonDefaults.buttonColors()
-                } else {
-                    ButtonDefaults.outlinedButtonColors()
-                }
-                Button(
-                    onClick = { viewingEnemyPaper = false },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ownBtnColors
-                ) {
-                    Text("🛡️ Moje flotila", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+            PaperViewSwitcher(
+                viewingEnemyPaper = viewingEnemyPaper,
+                enemyLabel = "🎯 Papír soupeře",
+                ownLabel = "🛡️ Moje flotila",
+                onSelectEnemy = { viewingEnemyPaper = true },
+                onSelectOwn = { viewingEnemyPaper = false }
+            )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             if (viewingEnemyPaper) {
                 PaperGridBoard(
@@ -357,9 +343,8 @@ fun BotBattleScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Prehled zbyvajicich typu lodi soupere
             FleetRemainingStrip(
                 title = "Zbývající flotila soupeře:",
                 fleet = botFleet,
@@ -369,15 +354,21 @@ fun BotBattleScreen(
             )
 
             if (phase == "finished") {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = onPlayAgain,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp),
+                        .height(50.dp),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Hrát novou partii", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Hrát novou partii",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -405,7 +396,6 @@ fun OnlineBattleScreen(
 
     val isHost = table.hostKey == myKey
 
-    // Pravidelna synchronizace online stolu z Firebase
     LaunchedEffect(table.id) {
         while (true) {
             delay(2000L)
@@ -450,7 +440,7 @@ fun OnlineBattleScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
@@ -467,18 +457,23 @@ fun OnlineBattleScreen(
                         onExit()
                     }
                 },
-                shape = RoundedCornerShape(14.dp)
+                modifier = Modifier.heightIn(min = 40.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
-                Text("← Opustit stůl")
+                Text("← Opustit", fontSize = 13.sp, maxLines = 1, softWrap = false)
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "$myNick vs $opponentNick",
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         when (table.status) {
             "waiting" -> {
@@ -489,7 +484,7 @@ fun OnlineBattleScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
+                            .padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         CircularProgressIndicator()
@@ -509,7 +504,7 @@ fun OnlineBattleScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 PaperGridBoard(ships = myFleet, showAllShips = true, marks = marksOnMe)
             }
 
@@ -543,7 +538,7 @@ fun OnlineBattleScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(myNick, fontWeight = FontWeight.Bold)
+                                Text(myNick, fontWeight = FontWeight.Bold, maxLines = 1)
                                 Spacer(modifier = Modifier.height(6.dp))
                                 DiceFaceCanvas(
                                     value = if (myRolledVal > 0) myRolledVal else dicePreview,
@@ -552,7 +547,7 @@ fun OnlineBattleScreen(
                             }
                             Text("VS", fontWeight = FontWeight.ExtraBold)
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(opponentNick, fontWeight = FontWeight.Bold)
+                                Text(opponentNick, fontWeight = FontWeight.Bold, maxLines = 1)
                                 Spacer(modifier = Modifier.height(6.dp))
                                 DiceFaceCanvas(
                                     value = if (oppRolledVal > 0) oppRolledVal else 1,
@@ -579,12 +574,14 @@ fun OnlineBattleScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp),
+                                .height(52.dp),
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Text(
                                 text = if (myRolledVal > 0) "Čeká se na hod soupeře..." else "🎲 Hodit kostkou",
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -594,12 +591,12 @@ fun OnlineBattleScreen(
             else -> {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -611,45 +608,36 @@ fun OnlineBattleScreen(
                                     else -> "⏳ Na tahu je $opponentNick..."
                                 },
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = table.lastEvent,
                                 fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        MiniPaperRadar(ships = myFleet, marks = marksOnMe, sizeDp = 74.dp)
+                        MiniPaperRadar(ships = myFleet, marks = marksOnMe, sizeDp = 70.dp)
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { viewingEnemyPaper = true },
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = if (viewingEnemyPaper) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors()
-                    ) {
-                        Text("🎯 Soupeř", fontSize = 13.sp)
-                    }
-                    Button(
-                        onClick = { viewingEnemyPaper = false },
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = if (!viewingEnemyPaper) ButtonDefaults.buttonColors() else ButtonDefaults.outlinedButtonColors()
-                    ) {
-                        Text("🛡️ Moje flotila", fontSize = 13.sp)
-                    }
-                }
+                PaperViewSwitcher(
+                    viewingEnemyPaper = viewingEnemyPaper,
+                    enemyLabel = "🎯 Papír soupeře",
+                    ownLabel = "🛡️ Moje flotila",
+                    onSelectEnemy = { viewingEnemyPaper = true },
+                    onSelectOwn = { viewingEnemyPaper = false }
+                )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 if (viewingEnemyPaper) {
                     PaperGridBoard(
@@ -677,7 +665,7 @@ fun OnlineBattleScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 FleetRemainingStrip(
                     title = "Zbývající lodě soupeře:",
@@ -692,12 +680,98 @@ fun OnlineBattleScreen(
 }
 
 @Composable
+private fun PaperViewSwitcher(
+    viewingEnemyPaper: Boolean,
+    enemyLabel: String,
+    ownLabel: String,
+    onSelectEnemy: () -> Unit,
+    onSelectOwn: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (viewingEnemyPaper) {
+            Button(
+                onClick = onSelectEnemy,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = enemyLabel,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else {
+            OutlinedButton(
+                onClick = onSelectEnemy,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = enemyLabel,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        if (!viewingEnemyPaper) {
+            Button(
+                onClick = onSelectOwn,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = ownLabel,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else {
+            OutlinedButton(
+                onClick = onSelectOwn,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text(
+                    text = ownLabel,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FleetRemainingStrip(
     title: String,
     fleet: List<PlacedShip>,
     marks: List<CellMark>,
-    activeColor: androidx.compose.ui.graphics.Color,
-    sunkColor: androidx.compose.ui.graphics.Color
+    activeColor: Color,
+    sunkColor: Color
 ) {
     if (fleet.isEmpty()) return
     Card(
@@ -705,8 +779,8 @@ private fun FleetRemainingStrip(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(text = title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Spacer(modifier = Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -718,8 +792,8 @@ private fun FleetRemainingStrip(
                     ShipSilhouetteMini(
                         kind = ship.kind,
                         rotation = 0,
-                        cellDp = 8.dp,
-                        tint = if (sunk) sunkColor.copy(alpha = 0.4f) else activeColor
+                        cellDp = 7.5.dp,
+                        tint = if (sunk) sunkColor.copy(alpha = 0.38f) else activeColor
                     )
                 }
             }

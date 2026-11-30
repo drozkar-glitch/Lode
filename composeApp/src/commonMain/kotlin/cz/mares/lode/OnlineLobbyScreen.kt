@@ -1,5 +1,6 @@
 package cz.mares.lode
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -54,11 +56,11 @@ fun AccountAuthDialog(
                     if (!confirmDeleteAsk) {
                         OutlinedButton(
                             onClick = { confirmDeleteAsk = true },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Text("🗑️ Smazat účet a záznamy")
+                            Text("🗑️ Smazat účet a záznamy", maxLines = 1, softWrap = false)
                         }
                     } else {
                         Surface(
@@ -91,10 +93,10 @@ fun AccountAuthDialog(
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                                     ) {
-                                        Text("Ano, smazat")
+                                        Text("Ano, smazat", maxLines = 1, softWrap = false)
                                     }
                                     OutlinedButton(onClick = { confirmDeleteAsk = false }) {
-                                        Text("Zrušit")
+                                        Text("Zrušit", maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
@@ -105,12 +107,12 @@ fun AccountAuthDialog(
                         FilterChip(
                             selected = !isRegisterMode,
                             onClick = { isRegisterMode = false; errorMsg = null },
-                            label = { Text("Přihlášení") }
+                            label = { Text("Přihlášení", maxLines = 1, softWrap = false) }
                         )
                         FilterChip(
                             selected = isRegisterMode,
                             onClick = { isRegisterMode = true; errorMsg = null },
-                            label = { Text("Registrace") }
+                            label = { Text("Registrace", maxLines = 1, softWrap = false) }
                         )
                     }
 
@@ -127,10 +129,10 @@ fun AccountAuthDialog(
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("🔑 Vyplnit uložený účet")
+                            Text("🔑 Vyplnit uložený účet", maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -171,7 +173,7 @@ fun AccountAuthDialog(
                         onDismiss()
                     }
                 ) {
-                    Text("Odhlásit se")
+                    Text("Odhlásit se", maxLines = 1, softWrap = false)
                 }
             } else {
                 Button(
@@ -197,13 +199,17 @@ fun AccountAuthDialog(
                         }
                     }
                 ) {
-                    Text(if (busy) "Ověřuji..." else if (isRegisterMode) "Vytvořit účet" else "Přihlásit")
+                    Text(
+                        text = if (busy) "Ověřuji..." else if (isRegisterMode) "Vytvořit účet" else "Přihlásit",
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         },
         dismissButton = {
             TextButton(enabled = !busy, onClick = onDismiss) {
-                Text("Zavřít")
+                Text("Zavřít", maxLines = 1, softWrap = false)
             }
         }
     )
@@ -241,10 +247,14 @@ fun OnlineLobbyScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = onBack, shape = RoundedCornerShape(14.dp)) {
-                Text("← Zpět")
+            OutlinedButton(
+                onClick = onBack,
+                modifier = Modifier.heightIn(min = 42.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("← Zpět", maxLines = 1, softWrap = false)
             }
-            Text("Online stoly 1v1", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Online stoly 1v1", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -269,10 +279,10 @@ fun OnlineLobbyScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = onRequireAuth,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Přihlásit / Registrovat hráče")
+                        Text("Přihlásit / Registrovat hráče", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -281,10 +291,16 @@ fun OnlineLobbyScreen(
                 onClick = onCreateTableRequest,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp),
+                    .height(50.dp),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Text("+ Založit nový online stůl (rozmístit lodě)", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "+ Založit nový online stůl",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -320,10 +336,18 @@ fun OnlineLobbyScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(t.title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                text = t.title,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Text(
                                 text = "Stav: ${t.lastEvent}",
                                 fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -338,7 +362,7 @@ fun OnlineLobbyScreen(
                             },
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Přisednout")
+                            Text("Přisednout", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -379,23 +403,36 @@ fun LeaderboardScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = onBack, shape = RoundedCornerShape(14.dp)) {
-                Text("← Zpět")
+            OutlinedButton(
+                onClick = onBack,
+                modifier = Modifier.heightIn(min = 42.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("← Zpět", maxLines = 1, softWrap = false)
             }
-            Text("Tabulky výsledků", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Tabulky výsledků", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             categories.forEach { (key, label) ->
                 FilterChip(
                     selected = selectedCat == key,
                     onClick = { selectedCat = key },
-                    label = { Text(label, fontSize = 12.sp) }
+                    label = {
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 )
             }
         }
@@ -430,7 +467,10 @@ fun LeaderboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 text = "${idx + 1}.",
                                 fontWeight = FontWeight.ExtraBold,
@@ -438,7 +478,13 @@ fun LeaderboardScreen(
                                 modifier = Modifier.width(32.dp)
                             )
                             Column {
-                                Text(item.nick, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    text = item.nick,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 val bestLabel = if (item.bestShots in 1..100) "${item.bestShots} ran" else "-"
                                 Text(
                                     text = "Nejrychlejší výhra: $bestLabel",
@@ -447,9 +493,12 @@ fun LeaderboardScreen(
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "${item.wins} V / ${item.losses} P",
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
