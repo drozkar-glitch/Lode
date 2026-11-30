@@ -33,6 +33,7 @@ private fun dockShortLabel(kind: ShipKind): String = when (kind) {
 @Composable
 fun PlacementScreen(
     modeSubtitle: String,
+    feedback: FeedbackController,
     onBack: () -> Unit,
     onFleetLocked: (List<PlacedShip>) -> Unit
 ) {
@@ -98,6 +99,7 @@ fun PlacementScreen(
         val existing = placedShips.firstOrNull { it.id == targetId }
         if (existing != null) {
             if (!existing.kind.rotatable) {
+                feedback.onInvalid()
                 statusMessage = "Jednomístná ponorka má stejný tvar ve všech směrech."
                 statusIsError = false
                 return
@@ -114,14 +116,17 @@ fun PlacementScreen(
             placedShips = nextList
             val conflicts = BattleshipEngine.findConflictingShipIds(nextList)
             if (conflicts.isNotEmpty()) {
+                feedback.onInvalid()
                 statusMessage = "Loď otočena o 90°, ale dotýká se jiné lodi — posuň ji nebo otoč znovu."
                 statusIsError = true
             } else {
+                feedback.onTap()
                 statusMessage = "${existing.kind.title} otočena o 90°."
                 statusIsError = false
             }
         } else {
             dockRotation = (dockRotation + 1) % 4
+            feedback.onTap()
             statusMessage = "Natočení v doku: ${dockRotation * 90}°."
             statusIsError = false
         }
@@ -176,14 +181,17 @@ fun PlacementScreen(
                         placedShips = updated
                         val conflicts = BattleshipEngine.findConflictingShipIds(updated)
                         if (conflicts.isNotEmpty()) {
+                            feedback.onInvalid()
                             statusMessage = "Pozor: lodě se dotýkají! Uprav pozici před uzamčením."
                             statusIsError = true
                         } else {
+                            feedback.onTap()
                             statusMessage = "${origin.kind.title} přesunuta na ${Coord(preview.anchorX, preview.anchorY).label()}."
                             statusIsError = false
                         }
                     } else {
                         placedShips = current.filter { it.id != origin.id }
+                        feedback.onTap()
                         statusMessage = "${origin.kind.title} vrácena zpět do přístavního doku."
                         statusIsError = false
                     }
@@ -217,13 +225,22 @@ fun PlacementScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                OutlinedButton(
-                    onClick = onBack,
-                    modifier = Modifier.heightIn(min = 40.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("← Zpět", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    OutlinedButton(
+                        onClick = {
+                            feedback.onTap()
+                            onBack()
+                        },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("← Zpět", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    }
+                    SoundToggleButton(feedback = feedback)
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(
@@ -231,7 +248,7 @@ fun PlacementScreen(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = "Rozmístění flotily (${placedShips.size}/10)",
+                        text = "Flotila (${placedShips.size}/10)",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         maxLines = 1,
@@ -271,6 +288,7 @@ fun PlacementScreen(
                             rotateSelected90()
                         } else {
                             selectedItemId = clickedExisting.id
+                            feedback.onTap()
                             statusMessage = "Vybrána ${clickedExisting.kind.title} — klepni znovu pro otočení o 90° nebo přetáhni."
                             statusIsError = false
                         }
@@ -289,9 +307,11 @@ fun PlacementScreen(
                             placedShips = updated
                             val conflicts = BattleshipEngine.findConflictingShipIds(updated)
                             if (conflicts.isNotEmpty()) {
+                                feedback.onInvalid()
                                 statusMessage = "Pozor kolize! Lodě se nesmí dotýkat stranou ani rohem."
                                 statusIsError = true
                             } else {
+                                feedback.onTap()
                                 statusMessage = "${tmpl.kind.title} umístěna (${Coord(ax, ay).label()})."
                                 statusIsError = false
                                 if (existing == null) {
@@ -305,7 +325,6 @@ fun PlacementScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Kompaktni stavovy prouzek
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -332,7 +351,6 @@ fun PlacementScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 3 jednoradkova tlacitka shodne vysky a sirky bez zalamovani
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -359,6 +377,7 @@ fun PlacementScreen(
                         if (randomFleet.isNotEmpty()) {
                             placedShips = randomFleet
                             selectedItemId = randomFleet.first().id
+                            feedback.onDiceRoll()
                             statusMessage = "Flotila 10 lodí rozmístěna. Zkontroluj pozice a uzamkni flotilu."
                             statusIsError = false
                         }
@@ -382,6 +401,7 @@ fun PlacementScreen(
                         placedShips = emptyList()
                         selectedItemId = templates.first().id
                         dockRotation = 0
+                        feedback.onTap()
                         statusMessage = "Papír vyčištěn. Všech 10 lodí čeká v doku."
                         statusIsError = false
                     },
@@ -403,7 +423,6 @@ fun PlacementScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Pristavni dok 10 lodi s podporou pretazeni na mrizku
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -479,9 +498,11 @@ fun PlacementScreen(
                                                         placedShips = updated
                                                         val conflicts = BattleshipEngine.findConflictingShipIds(updated)
                                                         if (conflicts.isNotEmpty()) {
+                                                            feedback.onInvalid()
                                                             statusMessage = "Pozor kolize! Lodě se nesmí dotýkat stranou ani rohem."
                                                             statusIsError = true
                                                         } else {
+                                                            feedback.onTap()
                                                             statusMessage = "${item.kind.title} zakotvena na ${Coord(preview.anchorX, preview.anchorY).label()}."
                                                             statusIsError = false
                                                             selectNextUnplaced(updated)
@@ -495,6 +516,7 @@ fun PlacementScreen(
                                         }
                                         .clickable {
                                             selectedItemId = item.id
+                                            feedback.onTap()
                                             statusMessage = if (placed != null) {
                                                 "${item.kind.title} je na ${Coord(placed.anchorX, placed.anchorY).label()}. Klepni na Otočit 90° nebo ji přetáhni."
                                             } else {
@@ -539,26 +561,29 @@ fun PlacementScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Rucni kontrola kolizi a uzamceni pozic
             Button(
                 onClick = {
                     if (placedShips.size < templates.size) {
                         val missing = templates.size - placedShips.size
+                        feedback.onInvalid()
                         statusMessage = "V doku ještě zbývá umístit $missing lodí!"
                         statusIsError = true
                         return@Button
                     }
                     val conflicts = BattleshipEngine.findConflictingShipIds(placedShips)
                     if (conflicts.isNotEmpty()) {
+                        feedback.onInvalid()
                         statusMessage = "Kontrola kolizí neprošla: červeně označené lodě se dotýkají stranou nebo rohem!"
                         statusIsError = true
                         return@Button
                     }
                     if (!BattleshipEngine.isCompleteValidFleet(placedShips)) {
+                        feedback.onInvalid()
                         statusMessage = "Některá loď přesahuje mimo čtverečkovaný papír."
                         statusIsError = true
                         return@Button
                     }
+                    feedback.onTap()
                     onFleetLocked(placedShips)
                 },
                 modifier = Modifier

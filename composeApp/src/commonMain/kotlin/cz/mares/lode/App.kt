@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -28,6 +29,7 @@ private sealed interface AppScreen {
 fun App() {
     val platformBridge = rememberPlatformBridge()
     val credentialBridge = rememberCredentialBridge()
+    val feedback = rememberFeedbackController(platformBridge)
     val firebase = remember(platformBridge) { FirebaseService(platformBridge) }
     val scope = rememberCoroutineScope()
 
@@ -49,19 +51,39 @@ fun App() {
                 is AppScreen.Home -> {
                     HomeScreen(
                         selectedDifficulty = selectedBot,
-                        onSelectDifficulty = { selectedBot = it },
+                        onSelectDifficulty = {
+                            feedback.onTap()
+                            selectedBot = it
+                        },
                         currentNick = currentNick,
-                        onOpenAuth = { showAuthDialog = true },
-                        onOpenRules = { showRulesDialog = true },
-                        onStartBot = { screen = AppScreen.PlacementForBot(selectedBot) },
-                        onOpenOnline = { screen = AppScreen.OnlineLobby },
-                        onOpenLeaderboard = { screen = AppScreen.Leaderboard }
+                        feedback = feedback,
+                        onOpenAuth = {
+                            feedback.onTap()
+                            showAuthDialog = true
+                        },
+                        onOpenRules = {
+                            feedback.onTap()
+                            showRulesDialog = true
+                        },
+                        onStartBot = {
+                            feedback.onTap()
+                            screen = AppScreen.PlacementForBot(selectedBot)
+                        },
+                        onOpenOnline = {
+                            feedback.onTap()
+                            screen = AppScreen.OnlineLobby
+                        },
+                        onOpenLeaderboard = {
+                            feedback.onTap()
+                            screen = AppScreen.Leaderboard
+                        }
                     )
                 }
 
                 is AppScreen.PlacementForBot -> {
                     PlacementScreen(
                         modeSubtitle = "Offline proti botovi: ${s.difficulty.title}",
+                        feedback = feedback,
                         onBack = { screen = AppScreen.Home },
                         onFleetLocked = { lockedFleet ->
                             screen = AppScreen.BotBattle(s.difficulty, lockedFleet)
@@ -74,6 +96,7 @@ fun App() {
                         difficulty = s.difficulty,
                         playerFleet = s.fleet,
                         firebase = firebase,
+                        feedback = feedback,
                         onExit = { screen = AppScreen.Home },
                         onPlayAgain = { screen = AppScreen.PlacementForBot(s.difficulty) }
                     )
@@ -110,6 +133,7 @@ fun App() {
                         } else {
                             "Připojení ke stolu: ${s.joiningTable.hostNick}"
                         },
+                        feedback = feedback,
                         onBack = { screen = AppScreen.OnlineLobby },
                         onFleetLocked = { lockedFleet ->
                             scope.launch {
@@ -133,6 +157,7 @@ fun App() {
                         initialTable = s.table,
                         myFleet = s.fleet,
                         firebase = firebase,
+                        feedback = feedback,
                         onExit = { screen = AppScreen.OnlineLobby }
                     )
                 }
@@ -180,6 +205,7 @@ private fun HomeScreen(
     selectedDifficulty: BotDifficulty,
     onSelectDifficulty: (BotDifficulty) -> Unit,
     currentNick: String?,
+    feedback: FeedbackController,
     onOpenAuth: () -> Unit,
     onOpenRules: () -> Unit,
     onStartBot: () -> Unit,
@@ -200,23 +226,37 @@ private fun HomeScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(
-                onClick = onOpenRules,
-                shape = RoundedCornerShape(14.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("📖 Pravidla")
+                OutlinedButton(
+                    onClick = onOpenRules,
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("📖 Pravidla", maxLines = 1, softWrap = false)
+                }
+                SoundToggleButton(feedback = feedback)
             }
+
             OutlinedButton(
                 onClick = onOpenAuth,
-                shape = RoundedCornerShape(14.dp)
+                modifier = Modifier.heightIn(min = 40.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text(if (currentNick != null) "👤 $currentNick" else "👤 Přihlášení")
+                Text(
+                    text = if (currentNick != null) "👤 $currentNick" else "👤 Přihlášení",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Hlavicka hry s ukazkou flotily vcetne T-krizniku
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
@@ -263,7 +303,6 @@ private fun HomeScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Vyber sily bota + okamzity offline start
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
@@ -326,7 +365,9 @@ private fun HomeScreen(
                     Text(
                         text = "⚓ Rozmístit lodě a hrát (${selectedDifficulty.title})",
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -345,7 +386,7 @@ private fun HomeScreen(
                     .heightIn(min = 52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Text("🌐 Online stoly 1v1", fontWeight = FontWeight.SemiBold)
+                Text("🌐 Online stoly 1v1", fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             OutlinedButton(
                 onClick = onOpenLeaderboard,
@@ -354,7 +395,7 @@ private fun HomeScreen(
                     .heightIn(min = 52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Text("🏆 Žebříčky", fontWeight = FontWeight.SemiBold)
+                Text("🏆 Žebříčky", fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
 

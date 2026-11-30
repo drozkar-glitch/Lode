@@ -60,7 +60,6 @@ fun PaperGridBoard(
         val gridSide = (maxWidth - labelColWidth).coerceAtLeast(140.dp)
 
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Horni popisky sloupcu A..J presne zarovnane nad kazde policko
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -91,7 +90,6 @@ fun PaperGridBoard(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Levy sloupec 1..10 se shodnou vyskou gridSide jako ctvercovy Canvas
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -162,6 +160,19 @@ fun PaperGridBoard(
                 ) {
                     val cell = size.width / GRID_SIZE.toFloat()
 
+                    // Podbarveni vysrafovanych poli okolo potopenych lodi (nejprve pod mrizku)
+                    for (hy in 0 until GRID_SIZE) {
+                        for (hx in 0 until GRID_SIZE) {
+                            if (BattleshipEngine.markAt(marks, hx, hy) == CellMark.HALO) {
+                                drawRect(
+                                    color = palette.haloFill,
+                                    topLeft = Offset(hx * cell + 0.8f, hy * cell + 0.8f),
+                                    size = Size(cell - 1.6f, cell - 1.6f)
+                                )
+                            }
+                        }
+                    }
+
                     // Sesitovy okraj
                     drawLine(
                         color = palette.marginLine.copy(alpha = 0.5f),
@@ -227,7 +238,7 @@ fun PaperGridBoard(
                         )
                     }
 
-                    // Zvyrazneni posledniho vystrelu
+                    // Zvyrazneni posledniho vystrelu (pouze behem probihajici bitvy)
                     if (lastShotCoord != null && lastShotCoord.inBounds()) {
                         drawRect(
                             color = palette.selectedOutline.copy(alpha = 0.24f),
@@ -236,7 +247,7 @@ fun PaperGridBoard(
                         )
                     }
 
-                    // Vykresleni zasahu, vody a vysrafovaneho okoli
+                    // Vykresleni zasahu, vody a dvojiteho srafovani okoli
                     for (y in 0 until GRID_SIZE) {
                         for (x in 0 until GRID_SIZE) {
                             val mark = BattleshipEngine.markAt(marks, x, y)
@@ -252,11 +263,19 @@ fun PaperGridBoard(
                                     )
                                 }
                                 CellMark.HALO -> {
+                                    val hatchW = (cell * 0.055f).coerceAtLeast(1.6f)
                                     drawLine(
                                         color = palette.haloTick,
-                                        start = Offset(left + cell * 0.28f, top + cell * 0.72f),
-                                        end = Offset(left + cell * 0.72f, top + cell * 0.28f),
-                                        strokeWidth = 1.6f,
+                                        start = Offset(left + cell * 0.18f, top + cell * 0.62f),
+                                        end = Offset(left + cell * 0.62f, top + cell * 0.18f),
+                                        strokeWidth = hatchW,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawLine(
+                                        color = palette.haloTick,
+                                        start = Offset(left + cell * 0.38f, top + cell * 0.82f),
+                                        end = Offset(left + cell * 0.82f, top + cell * 0.38f),
+                                        strokeWidth = hatchW,
                                         cap = StrokeCap.Round
                                     )
                                 }

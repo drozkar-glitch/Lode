@@ -18,11 +18,38 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.random.Random
 
+private fun triggerDiffFeedback(
+    oldMarks: List<CellMark>,
+    newMarks: List<CellMark>,
+    feedback: FeedbackController
+) {
+    var addedSunk = false
+    var addedHit = false
+    var addedMiss = false
+    val count = minOf(oldMarks.size, newMarks.size)
+    for (i in 0 until count) {
+        if (oldMarks[i] != newMarks[i]) {
+            when (newMarks[i]) {
+                CellMark.SUNK -> addedSunk = true
+                CellMark.HIT -> addedHit = true
+                CellMark.MISS -> addedMiss = true
+                else -> Unit
+            }
+        }
+    }
+    when {
+        addedSunk -> feedback.onShipSunk()
+        addedHit -> feedback.onExplosionHit()
+        addedMiss -> feedback.onWaterSplash()
+    }
+}
+
 @Composable
 fun BotBattleScreen(
     difficulty: BotDifficulty,
     playerFleet: List<PlacedShip>,
     firebase: FirebaseService,
+    feedback: FeedbackController,
     onExit: () -> Unit,
     onPlayAgain: () -> Unit
 ) {
@@ -63,18 +90,22 @@ fun BotBattleScreen(
 
                 when (res.outcome) {
                     ShotOutcome.MISS -> {
+                        feedback.onWaterSplash()
                         battleBanner = "${difficulty.title} vystřelil na ${shot.label()} — Voda! Jsi na tahu."
                         isPlayerTurn = true
                     }
                     ShotOutcome.HIT -> {
+                        feedback.onExplosionHit()
                         battleBanner = "${difficulty.title} zasáhl tvou loď na ${shot.label()}! Střílí znovu..."
                         delay(650L)
                     }
                     ShotOutcome.SUNK -> {
+                        feedback.onShipSunk()
                         battleBanner = "${difficulty.title} potopil tvůj ${res.sunkShip?.kind?.title ?: "člun"} (${shot.label()})! Střílí znovu..."
-                        delay(700L)
+                        delay(750L)
                     }
                     ShotOutcome.WIN -> {
+                        feedback.onShipSunk()
                         battleBanner = "${difficulty.title} potopil celou tvou flotilu!"
                         playerWon = false
                         phase = "finished"
@@ -90,6 +121,14 @@ fun BotBattleScreen(
     LaunchedEffect(phase) {
         if (phase == "finished" && !resultSaved) {
             resultSaved = true
+            launch {
+                delay(520L)
+                if (playerWon) {
+                    feedback.onVictory()
+                } else {
+                    feedback.onDefeat()
+                }
+            }
             firebase.recordGameResult(
                 category = difficulty.key,
                 won = playerWon,
@@ -98,278 +137,330 @@ fun BotBattleScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = onExit,
-                modifier = Modifier.heightIn(min = 40.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text("← Ukončit", fontSize = 13.sp, maxLines = 1, softWrap = false)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Soupeř: ${difficulty.title}",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isPortrait = maxHeight >= maxWidth
+        val reservedHeight = if (phase == "finished") 312.dp else 258.dp
+        val boardMaxWidth = if (isPortrait) {
+            minOf(maxWidth, (maxHeight - reservedHeight).coerceAtLeast(248.dp))
+        } else {
+            minOf(maxWidth, 420.dp)
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        if (phase == "dice") {
-            Card(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Losování prvního výstřelu",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = diceMessage,
-                        textAlign = TextAlign.Center,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Ty", fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            DiceFaceCanvas(value = playerDice, accent = MaterialTheme.colorScheme.primary)
-                        }
-                        Text("VS", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(difficulty.title, fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            DiceFaceCanvas(value = botDice, accent = MaterialTheme.colorScheme.secondary)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Button(
-                        enabled = !isRollingDice,
-                        onClick = {
-                            scope.launch {
-                                isRollingDice = true
-                                repeat(11) {
-                                    playerDice = Random.nextInt(1, 7)
-                                    botDice = Random.nextInt(1, 7)
-                                    delay(55L)
-                                }
-                                val finalP = Random.nextInt(1, 7)
-                                val finalB = Random.nextInt(1, 7)
-                                playerDice = finalP
-                                botDice = finalB
-
-                                if (finalP == finalB) {
-                                    diceMessage = "Shoda $finalP : $finalB! Hoď kostkou znovu."
-                                    isRollingDice = false
-                                } else {
-                                    val playerStarts = finalP > finalB
-                                    diceMessage = if (playerStarts) {
-                                        "Padlo $finalP : $finalB — pálíš první!"
-                                    } else {
-                                        "Padlo $finalP : $finalB — první pálí ${difficulty.title}!"
-                                    }
-                                    delay(900L)
-                                    isPlayerTurn = playerStarts
-                                    battleBanner = if (playerStarts) {
-                                        "Jsi na tahu! Klepni na pole soupeře a vystřel."
-                                    } else {
-                                        "Začíná ${difficulty.title}..."
-                                    }
-                                    isRollingDice = false
-                                    phase = "battle"
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Text(
-                            text = if (isRollingDice) "Kostky se kutálí..." else "🎲 Hodit kostkou",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        } else {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val enemyRemaining = botFleet.count { !BattleshipEngine.isShipSunk(it, marksOnBot) }
-                        val myRemaining = playerFleet.count { !BattleshipEngine.isShipSunk(it, marksOnPlayer) }
+                    OutlinedButton(
+                        onClick = {
+                            feedback.onTap()
+                            onExit()
+                        },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("← Ukončit", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    }
+                    SoundToggleButton(feedback = feedback)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Soupeř: ${difficulty.title}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (phase == "dice") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
-                            text = when {
-                                phase == "finished" && playerWon -> "🏆 Vítězství! ($playerShotsCount výstřelů)"
-                                phase == "finished" -> "💥 Prohra — tvoje flotila šla ke dnu"
-                                isPlayerTurn -> "🎯 Jsi na tahu — pal!"
-                                else -> "⏳ Střílí ${difficulty.title}..."
-                            },
+                            text = "Losování prvního výstřelu",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = if (isPlayerTurn || playerWon) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
+                            fontSize = 18.sp
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = battleBanner,
-                            fontSize = 12.sp,
-                            lineHeight = 15.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            text = diceMessage,
+                            textAlign = TextAlign.Center,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Lodě soupeře: $enemyRemaining/10  •  Moje: $myRemaining/10",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        MiniPaperRadar(ships = playerFleet, marks = marksOnPlayer, sizeDp = 72.dp)
-                        Text("Můj papír", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Ty", fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                DiceFaceCanvas(value = playerDice, accent = MaterialTheme.colorScheme.primary)
+                            }
+                            Text("VS", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(difficulty.title, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                DiceFaceCanvas(value = botDice, accent = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Button(
+                            enabled = !isRollingDice,
+                            onClick = {
+                                scope.launch {
+                                    isRollingDice = true
+                                    feedback.onDiceRoll()
+                                    repeat(11) { step ->
+                                        if (step == 5) {
+                                            feedback.onDiceRoll()
+                                        }
+                                        playerDice = Random.nextInt(1, 7)
+                                        botDice = Random.nextInt(1, 7)
+                                        delay(55L)
+                                    }
+                                    val finalP = Random.nextInt(1, 7)
+                                    val finalB = Random.nextInt(1, 7)
+                                    playerDice = finalP
+                                    botDice = finalB
+
+                                    if (finalP == finalB) {
+                                        feedback.onInvalid()
+                                        diceMessage = "Shoda $finalP : $finalB! Hoď kostkou znovu."
+                                        isRollingDice = false
+                                    } else {
+                                        feedback.onTap()
+                                        val playerStarts = finalP > finalB
+                                        diceMessage = if (playerStarts) {
+                                            "Padlo $finalP : $finalB — pálíš první!"
+                                        } else {
+                                            "Padlo $finalP : $finalB — první pálí ${difficulty.title}!"
+                                        }
+                                        delay(900L)
+                                        isPlayerTurn = playerStarts
+                                        battleBanner = if (playerStarts) {
+                                            "Jsi na tahu! Klepni na pole soupeře a vystřel."
+                                        } else {
+                                            "Začíná ${difficulty.title}..."
+                                        }
+                                        isRollingDice = false
+                                        phase = "battle"
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text(
+                                text = if (isRollingDice) "Kostky se kutálí..." else "🎲 Hodit kostkou",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            PaperViewSwitcher(
-                viewingEnemyPaper = viewingEnemyPaper,
-                enemyLabel = "🎯 Papír soupeře",
-                ownLabel = "🛡️ Moje flotila",
-                onSelectEnemy = { viewingEnemyPaper = true },
-                onSelectOwn = { viewingEnemyPaper = false }
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            if (viewingEnemyPaper) {
-                PaperGridBoard(
-                    ships = botFleet,
-                    showAllShips = (phase == "finished"),
-                    marks = marksOnBot,
-                    lastShotCoord = lastEnemyShotCoord,
-                    onCellTap = { coord ->
-                        if (phase != "battle" || !isPlayerTurn) return@PaperGridBoard
-                        val res = BattleshipEngine.fireShot(botFleet, marksOnBot, coord.x, coord.y)
-                        if (res.outcome == ShotOutcome.ALREADY_SHOT) {
-                            battleBanner = "Na pole ${coord.label()} už jsi střílel — vyber volný čtvereček."
-                            return@PaperGridBoard
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                val enemyRemaining = botFleet.count { !BattleshipEngine.isShipSunk(it, marksOnBot) }
+                                val myRemaining = playerFleet.count { !BattleshipEngine.isShipSunk(it, marksOnPlayer) }
+                                Text(
+                                    text = when {
+                                        phase == "finished" && playerWon -> "🏆 Vítězství! ($playerShotsCount ran)"
+                                        phase == "finished" -> "💥 Prohra — flotila potopena"
+                                        isPlayerTurn -> "🎯 Jsi na tahu — pal!"
+                                        else -> "⏳ Střílí ${difficulty.title}..."
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    lineHeight = 18.sp,
+                                    maxLines = 2,
+                                    color = if (isPlayerTurn || playerWon) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = battleBanner,
+                                    fontSize = 12.sp,
+                                    lineHeight = 15.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Soupeř: $enemyRemaining/10  •  Já: $myRemaining/10",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                MiniPaperRadar(ships = playerFleet, marks = marksOnPlayer, sizeDp = 66.dp)
+                                Text(
+                                    text = "Můj papír",
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        playerShotsCount += 1
-                        marksOnBot = res.updatedMarks
-                        lastEnemyShotCoord = coord
 
-                        when (res.outcome) {
-                            ShotOutcome.MISS -> {
-                                battleBanner = "${coord.label()} — Voda! Hraje ${difficulty.title}."
-                                isPlayerTurn = false
+                        if (phase == "finished") {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    feedback.onTap()
+                                    onPlayAgain()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text(
+                                    text = "🔄 Hrát novou partii",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
-                            ShotOutcome.HIT -> {
-                                battleBanner = "${coord.label()} — Zásah! Střílíš znovu."
-                            }
-                            ShotOutcome.SUNK -> {
-                                battleBanner = "${coord.label()} — Potopen ${res.sunkShip?.kind?.title ?: "křižník"}! Okolí vyšrafováno, střílíš znovu."
-                            }
-                            ShotOutcome.WIN -> {
-                                battleBanner = "Zásah a potopena poslední loď! Vyhráváš na $playerShotsCount výstřelů."
-                                playerWon = true
-                                phase = "finished"
-                            }
-                            ShotOutcome.ALREADY_SHOT -> Unit
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                PaperViewSwitcher(
+                    viewingEnemyPaper = viewingEnemyPaper,
+                    enemyLabel = "🎯 Papír soupeře",
+                    ownLabel = "🛡️ Moje flotila",
+                    onSelectEnemy = {
+                        feedback.onTap()
+                        viewingEnemyPaper = true
+                    },
+                    onSelectOwn = {
+                        feedback.onTap()
+                        viewingEnemyPaper = false
+                    }
                 )
-            } else {
-                PaperGridBoard(
-                    ships = playerFleet,
-                    showAllShips = true,
-                    marks = marksOnPlayer,
-                    lastShotCoord = lastBotShotCoord
-                )
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-            FleetRemainingStrip(
-                title = "Zbývající flotila soupeře:",
-                fleet = botFleet,
-                marks = marksOnBot,
-                activeColor = palette.penBlue,
-                sunkColor = palette.hitRed
-            )
+                if (viewingEnemyPaper) {
+                    PaperGridBoard(
+                        modifier = Modifier.widthIn(max = boardMaxWidth),
+                        ships = botFleet,
+                        showAllShips = (phase == "finished"),
+                        marks = marksOnBot,
+                        lastShotCoord = if (phase == "finished") null else lastEnemyShotCoord,
+                        onCellTap = { coord ->
+                            if (phase != "battle" || !isPlayerTurn) return@PaperGridBoard
+                            val res = BattleshipEngine.fireShot(botFleet, marksOnBot, coord.x, coord.y)
+                            if (res.outcome == ShotOutcome.ALREADY_SHOT) {
+                                feedback.onInvalid()
+                                battleBanner = "Na pole ${coord.label()} už jsi střílel — vyber volný čtvereček."
+                                return@PaperGridBoard
+                            }
+                            playerShotsCount += 1
+                            marksOnBot = res.updatedMarks
+                            lastEnemyShotCoord = coord
 
-            if (phase == "finished") {
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = onPlayAgain,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(
-                        text = "Hrát novou partii",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
+                            when (res.outcome) {
+                                ShotOutcome.MISS -> {
+                                    feedback.onWaterSplash()
+                                    battleBanner = "${coord.label()} — Voda! Hraje ${difficulty.title}."
+                                    isPlayerTurn = false
+                                }
+                                ShotOutcome.HIT -> {
+                                    feedback.onExplosionHit()
+                                    battleBanner = "${coord.label()} — Zásah! Střílíš znovu."
+                                }
+                                ShotOutcome.SUNK -> {
+                                    feedback.onShipSunk()
+                                    battleBanner = "${coord.label()} — Potopen ${res.sunkShip?.kind?.title ?: "křižník"}! Okolí vyšrafováno, střílíš znovu."
+                                }
+                                ShotOutcome.WIN -> {
+                                    feedback.onShipSunk()
+                                    battleBanner = "Zásah a potopena poslední loď! Vyhráváš na $playerShotsCount výstřelů."
+                                    playerWon = true
+                                    phase = "finished"
+                                }
+                                ShotOutcome.ALREADY_SHOT -> Unit
+                            }
+                        }
+                    )
+                } else {
+                    PaperGridBoard(
+                        modifier = Modifier.widthIn(max = boardMaxWidth),
+                        ships = playerFleet,
+                        showAllShips = true,
+                        marks = marksOnPlayer,
+                        lastShotCoord = if (phase == "finished") null else lastBotShotCoord
                     )
                 }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                FleetRemainingStrip(
+                    title = "Zbývající flotila soupeře:",
+                    fleet = botFleet,
+                    marks = marksOnBot,
+                    activeColor = palette.penBlue,
+                    sunkColor = palette.hitRed
+                )
             }
         }
     }
@@ -380,6 +471,7 @@ fun OnlineBattleScreen(
     initialTable: OnlineTable,
     myFleet: List<PlacedShip>,
     firebase: FirebaseService,
+    feedback: FeedbackController,
     onExit: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -394,6 +486,10 @@ fun OnlineBattleScreen(
     var resultRecorded by remember { mutableStateOf(false) }
     var actionBusy by remember { mutableStateOf(false) }
 
+    var prevHostMarks by remember { mutableStateOf(initialTable.marksOnHost) }
+    var prevGuestMarks by remember { mutableStateOf(initialTable.marksOnGuest) }
+    var prevStatus by remember { mutableStateOf(initialTable.status) }
+
     val isHost = table.hostKey == myKey
 
     LaunchedEffect(table.id) {
@@ -403,6 +499,37 @@ fun OnlineBattleScreen(
             if (remote != null) {
                 table = remote
             }
+        }
+    }
+
+    // Zvukova a hapticka odezva pro vlastni i souperovy vystrely v online partii
+    LaunchedEffect(table.marksOnHost, table.marksOnGuest, table.status) {
+        if (table.marksOnHost != prevHostMarks) {
+            triggerDiffFeedback(
+                oldMarks = BattleshipEngine.decodeMarks(prevHostMarks),
+                newMarks = BattleshipEngine.decodeMarks(table.marksOnHost),
+                feedback = feedback
+            )
+            prevHostMarks = table.marksOnHost
+        }
+        if (table.marksOnGuest != prevGuestMarks) {
+            triggerDiffFeedback(
+                oldMarks = BattleshipEngine.decodeMarks(prevGuestMarks),
+                newMarks = BattleshipEngine.decodeMarks(table.marksOnGuest),
+                feedback = feedback
+            )
+            prevGuestMarks = table.marksOnGuest
+        }
+        if (prevStatus != "finished" && table.status == "finished") {
+            prevStatus = table.status
+            delay(520L)
+            if (table.winnerKey == myKey) {
+                feedback.onVictory()
+            } else {
+                feedback.onDefeat()
+            }
+        } else {
+            prevStatus = table.status
         }
     }
 
@@ -436,244 +563,329 @@ fun OnlineBattleScreen(
     val myRolledVal = if (isHost) table.hostDice else table.guestDice
     val oppRolledVal = if (isHost) table.guestDice else table.hostDice
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        if (table.status == "waiting" && isHost) {
-                            firebase.removeTable(table.id)
-                        }
-                        onExit()
-                    }
-                },
-                modifier = Modifier.heightIn(min = 40.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text("← Opustit", fontSize = 13.sp, maxLines = 1, softWrap = false)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "$myNick vs $opponentNick",
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isPortrait = maxHeight >= maxWidth
+        val reservedHeight = if (table.status == "finished") 305.dp else 258.dp
+        val boardMaxWidth = if (isPortrait) {
+            minOf(maxWidth, (maxHeight - reservedHeight).coerceAtLeast(248.dp))
+        } else {
+            minOf(maxWidth, 420.dp)
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        when (table.status) {
-            "waiting" -> {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    OutlinedButton(
+                        onClick = {
+                            feedback.onTap()
+                            scope.launch {
+                                if (table.status == "waiting" && isHost) {
+                                    firebase.removeTable(table.id)
+                                }
+                                onExit()
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Stůl založen — čeká se na protihráče...",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Jakmile se druhý hráč připojí se svou flotilou, hodíte kostkou o první výstřel.",
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("← Opustit", fontSize = 13.sp, maxLines = 1, softWrap = false)
                     }
+                    SoundToggleButton(feedback = feedback)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                PaperGridBoard(ships = myFleet, showAllShips = true, marks = marksOnMe)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "$myNick vs $opponentNick",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            "dice" -> {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+            Spacer(modifier = Modifier.height(6.dp))
+
+            when (table.status) {
+                "waiting" -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp)
                     ) {
-                        Text(
-                            text = "Online hod kostkou (kolo ${table.diceRound})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = table.lastEvent,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(myNick, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                DiceFaceCanvas(
-                                    value = if (myRolledVal > 0) myRolledVal else dicePreview,
-                                    accent = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Text("VS", fontWeight = FontWeight.ExtraBold)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(opponentNick, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                DiceFaceCanvas(
-                                    value = if (oppRolledVal > 0) oppRolledVal else 1,
-                                    accent = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(
-                            enabled = myRolledVal == 0 && !isRollingDice,
-                            onClick = {
-                                scope.launch {
-                                    isRollingDice = true
-                                    repeat(10) {
-                                        dicePreview = Random.nextInt(1, 7)
-                                        delay(55L)
-                                    }
-                                    val rolled = Random.nextInt(1, 7)
-                                    dicePreview = rolled
-                                    val updated = firebase.submitOnlineDiceRoll(table.id, isHost, rolled)
-                                    if (updated != null) table = updated
-                                    isRollingDice = false
-                                }
-                            },
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(52.dp),
-                            shape = RoundedCornerShape(16.dp)
+                                .padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = if (myRolledVal > 0) "Čeká se na hod soupeře..." else "🎲 Hodit kostkou",
+                                text = "Stůl založen — čeká se na protihráče...",
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
+                                fontSize = 16.sp,
+                                textAlign = TextAlign.Center
                             )
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = when {
-                                    table.status == "finished" && table.winnerKey == myKey -> "🏆 Vítězství u online stolu!"
-                                    table.status == "finished" -> "💥 Vítězí ${table.winnerNick}"
-                                    isMyTurn -> "🎯 Jsi na tahu — vystřel!"
-                                    else -> "⏳ Na tahu je $opponentNick..."
-                                },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = table.lastEvent,
-                                fontSize = 12.sp,
-                                lineHeight = 15.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                                text = "Jakmile se druhý hráč připojí se svou flotilou, hodíte kostkou o první výstřel.",
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        MiniPaperRadar(ships = myFleet, marks = marksOnMe, sizeDp = 70.dp)
                     }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                PaperViewSwitcher(
-                    viewingEnemyPaper = viewingEnemyPaper,
-                    enemyLabel = "🎯 Papír soupeře",
-                    ownLabel = "🛡️ Moje flotila",
-                    onSelectEnemy = { viewingEnemyPaper = true },
-                    onSelectOwn = { viewingEnemyPaper = false }
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                if (viewingEnemyPaper) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     PaperGridBoard(
-                        ships = enemyFleet,
-                        showAllShips = (table.status == "finished"),
-                        marks = marksOnEnemy,
-                        onCellTap = { coord ->
-                            if (table.status != "battle" || !isMyTurn || actionBusy) return@PaperGridBoard
-                            if (BattleshipEngine.markAt(marksOnEnemy, coord.x, coord.y) != CellMark.EMPTY) {
-                                return@PaperGridBoard
-                            }
-                            scope.launch {
-                                actionBusy = true
-                                val updated = firebase.fireOnlineShot(table.id, isHost, coord.x, coord.y)
-                                if (updated != null) table = updated
-                                actionBusy = false
-                            }
-                        }
-                    )
-                } else {
-                    PaperGridBoard(
+                        modifier = Modifier.widthIn(max = boardMaxWidth),
                         ships = myFleet,
                         showAllShips = true,
                         marks = marksOnMe
                     )
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                "dice" -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Online hod kostkou (kolo ${table.diceRound})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = table.lastEvent,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(myNick, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    DiceFaceCanvas(
+                                        value = if (myRolledVal > 0) myRolledVal else dicePreview,
+                                        accent = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text("VS", fontWeight = FontWeight.ExtraBold)
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(opponentNick, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    DiceFaceCanvas(
+                                        value = if (oppRolledVal > 0) oppRolledVal else 1,
+                                        accent = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                enabled = myRolledVal == 0 && !isRollingDice,
+                                onClick = {
+                                    scope.launch {
+                                        isRollingDice = true
+                                        feedback.onDiceRoll()
+                                        repeat(10) { step ->
+                                            if (step == 5) {
+                                                feedback.onDiceRoll()
+                                            }
+                                            dicePreview = Random.nextInt(1, 7)
+                                            delay(55L)
+                                        }
+                                        val rolled = Random.nextInt(1, 7)
+                                        dicePreview = rolled
+                                        feedback.onTap()
+                                        val updated = firebase.submitOnlineDiceRoll(table.id, isHost, rolled)
+                                        if (updated != null) table = updated
+                                        isRollingDice = false
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Text(
+                                    text = if (myRolledVal > 0) "Čeká se na hod soupeře..." else "🎲 Hodit kostkou",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
 
-                FleetRemainingStrip(
-                    title = "Zbývající lodě soupeře:",
-                    fleet = enemyFleet,
-                    marks = marksOnEnemy,
-                    activeColor = palette.penBlue,
-                    sunkColor = palette.hitRed
-                )
+                else -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val enemyRemaining = if (enemyFleet.isNotEmpty()) {
+                                        enemyFleet.count { !BattleshipEngine.isShipSunk(it, marksOnEnemy) }
+                                    } else {
+                                        10
+                                    }
+                                    val myRemaining = myFleet.count { !BattleshipEngine.isShipSunk(it, marksOnMe) }
+                                    Text(
+                                        text = when {
+                                            table.status == "finished" && table.winnerKey == myKey -> "🏆 Vítězství u online stolu!"
+                                            table.status == "finished" -> "💥 Vítězí ${table.winnerNick}"
+                                            isMyTurn -> "🎯 Jsi na tahu — vystřel!"
+                                            else -> "⏳ Na tahu je $opponentNick..."
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        lineHeight = 18.sp,
+                                        maxLines = 2
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = table.lastEvent,
+                                        fontSize = 12.sp,
+                                        lineHeight = 15.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Soupeř: $enemyRemaining/10  •  Já: $myRemaining/10",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    MiniPaperRadar(ships = myFleet, marks = marksOnMe, sizeDp = 66.dp)
+                                    Text(
+                                        text = "Můj papír",
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (table.status == "finished") {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = {
+                                        feedback.onTap()
+                                        onExit()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(
+                                        text = "← Zpět k online stolům",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    PaperViewSwitcher(
+                        viewingEnemyPaper = viewingEnemyPaper,
+                        enemyLabel = "🎯 Papír soupeře",
+                        ownLabel = "🛡️ Moje flotila",
+                        onSelectEnemy = {
+                            feedback.onTap()
+                            viewingEnemyPaper = true
+                        },
+                        onSelectOwn = {
+                            feedback.onTap()
+                            viewingEnemyPaper = false
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    if (viewingEnemyPaper) {
+                        PaperGridBoard(
+                            modifier = Modifier.widthIn(max = boardMaxWidth),
+                            ships = enemyFleet,
+                            showAllShips = (table.status == "finished"),
+                            marks = marksOnEnemy,
+                            onCellTap = { coord ->
+                                if (table.status != "battle" || !isMyTurn || actionBusy) return@PaperGridBoard
+                                if (BattleshipEngine.markAt(marksOnEnemy, coord.x, coord.y) != CellMark.EMPTY) {
+                                    feedback.onInvalid()
+                                    return@PaperGridBoard
+                                }
+                                scope.launch {
+                                    actionBusy = true
+                                    val updated = firebase.fireOnlineShot(table.id, isHost, coord.x, coord.y)
+                                    if (updated != null) table = updated
+                                    actionBusy = false
+                                }
+                            }
+                        )
+                    } else {
+                        PaperGridBoard(
+                            modifier = Modifier.widthIn(max = boardMaxWidth),
+                            ships = myFleet,
+                            showAllShips = true,
+                            marks = marksOnMe
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    FleetRemainingStrip(
+                        title = "Zbývající lodě soupeře:",
+                        fleet = enemyFleet,
+                        marks = marksOnEnemy,
+                        activeColor = palette.penBlue,
+                        sunkColor = palette.hitRed
+                    )
+                }
             }
         }
     }
