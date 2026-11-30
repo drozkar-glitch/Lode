@@ -29,7 +29,7 @@ fun BotBattleScreen(
     val scope = rememberCoroutineScope()
     val palette = LocalPaperPalette.current
 
-    val botFleet = remember { BattleshipEngine.generateRandomFleet() }
+    val botFleet = remember(difficulty) { BattleshipEngine.generateBotFleet(difficulty) }
     var marksOnBot by remember { mutableStateOf(BattleshipEngine.emptyMarks()) }
     var marksOnPlayer by remember { mutableStateOf(BattleshipEngine.emptyMarks()) }
 

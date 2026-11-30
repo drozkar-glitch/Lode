@@ -128,9 +128,9 @@ enum class BotDifficulty(
     val title: String,
     val subtitle: String
 ) {
-    NOVACEK("novacek", "Nováček", "Náhodná střelba po volných polích"),
-    LOVEC("lovec", "Lovec", "Po zásahu dohledá tvar lodi včetně T"),
-    ADMIRAL("admiral", "Admirál", "Pravděpodobnostní mapa všech lodí")
+    NOVACEK("novacek", "Nováček", "Náhodné hledání s občasným dohledáním zásahu"),
+    LOVEC("lovec", "Lovec", "Šachovnicový lov a přesné dorážení tvaru T"),
+    ADMIRAL("admiral", "Admirál", "Taktická flotila, pravděpodobnostní mapa a kraje")
 }
 
 enum class ShotOutcome {
