@@ -184,7 +184,7 @@ fun PaperGridBoard(
                     // Ctvereckovana mrizka 10x10
                     for (i in 0..GRID_SIZE) {
                         val pos = i * cell
-                        val isMajor = (i == 0 || i == 5 || i == GRID_SIZE)
+                        val isMajor = (i == 0 || i == GRID_SIZE)
                         val lineCol = if (isMajor) palette.gridMajorLine else palette.gridLine
                         val strokeW = if (isMajor) 1.9f else 1.15f
 
