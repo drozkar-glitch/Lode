@@ -9,15 +9,18 @@ on:
 permissions:
   contents: write
   actions: read
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
 env:
   APP_NAME: "Lode"
   BUNDLE_ID: "cz.mares.lode"
   APP_VERSION: "1.0"
-  PUBLISH_TO_STORES: "true"
-  PUBLISH_GOOGLE: "true"
-  PUBLISH_IOS: "true"
+  PUBLISH_TO_STORES: "false"
+  PUBLISH_GOOGLE: "false"
+  PUBLISH_IOS: "false"
   PUBLISH_HUAWEI: "false"
-  PUBLISH_INTERNAL_ONLY: "true"
+  PUBLISH_INTERNAL_ONLY: "false"
   UPLOAD_GP_GRAPHICS: "false"
   FORCE_REFRESH_SCREENSHOTS: "false"
   BUILD_IOS: "true"
@@ -29,9 +32,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up JDK 21 LTS
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -186,6 +189,7 @@ jobs:
           elif [ ! -f "composeApp/build.gradle.kts" ] && [ -f "app/build.gradle.kts" ]; then
             AND_MOD="app"
           fi
+          echo "${AND_MOD}" > /tmp/stavitel_and_mod.txt
           echo "Aktivni Android aplikacni modul: :${AND_MOD}"
           if [ -f "${AND_MOD}/build.gradle.kts" ]; then
             sed -i "s/versionName = \"[0-9.]*\\.\$ciBuildNumber\"/versionName = \"${APP_VERSION}.\$ciBuildNumber\"/g" ${AND_MOD}/build.gradle.kts || true
@@ -209,13 +213,21 @@ jobs:
           fi
           mv composeApp/build/outputs/apk/release/composeApp-release.apk "composeApp/build/outputs/apk/release/${APP_NAME}-${VERSION_NAME}.apk"
           mv composeApp/build/outputs/bundle/release/composeApp-release.aab "composeApp/build/outputs/bundle/release/${APP_NAME}-${VERSION_NAME}.aab"
-      - name: Android CLI Analyze & 16 KB Page Size Check
+      - name: Android CLI Analyze, 16 KB & Preview Audit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_FULL: ${{ github.repository }}
+          RUN_CLI_PREVIEWS: "true"
         run: |
           python3 - << 'PYEOF'
-          import os, glob, json, zipfile, subprocess
-          NL = chr(10)
+          import os, re, io, glob, time, json, base64, shutil, zipfile, subprocess, urllib.request, urllib.parse
+          NL, LT, GT = chr(10), chr(60), chr(62)
           sdk_dir = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'
-          os.makedirs('composeApp/build/outputs', exist_ok=True)
+          run_previews = (os.environ.get('RUN_CLI_PREVIEWS', 'true').lower() == 'true')
+          and_mod = open('/tmp/stavitel_and_mod.txt', 'r').read().strip() if os.path.isfile('/tmp/stavitel_and_mod.txt') else ('androidApp' if os.path.isfile('androidApp/build.gradle.kts') else 'composeApp')
+          prev_dir = os.path.abspath('composeApp/build/outputs/previews')
+          shutil.rmtree(prev_dir, ignore_errors=True)
+          os.makedirs(prev_dir, exist_ok=True)
           aab_list = sorted(glob.glob('composeApp/build/outputs/bundle/release/*.aab'))
           apk_list = sorted(glob.glob('composeApp/build/outputs/apk/release/*.apk'))
           aab_path = aab_list[0] if aab_list else ''
@@ -239,12 +251,20 @@ jobs:
               min_al = min(aligns) if aligns else 0
               is64 = (cls == 2)
               return {'elf': True, 'bits': 64 if is64 else 32, 'align': min_al, 'ok16k': (not is64) or (min_al >= 16384)}
-          rep = ['### 🛡️ Kontrola 16 KB stránek paměti & Google Android CLI']
+
+          rep = ['### 🛡️ Audit Android Release (16 KB, R8, Oprávnění & Google Android CLI)']
+          rep.append('RUN_ID: ' + os.environ.get('GITHUB_RUN_ID', ''))
+          rep.append('')
+          inline_previews, found_pngs, found_trees = [], [], []
           if aab_path and os.path.isfile(aab_path):
               so_rows, apk_issues, all_ok = [], [], True
-              rep.append('- **AAB:** `' + os.path.basename(aab_path) + '` — ' + fmt_mb(os.path.getsize(aab_path)))
+              rep.append('- **AAB balíček:** `' + os.path.basename(aab_path) + '` — **' + fmt_mb(os.path.getsize(aab_path)) + '**')
               with zipfile.ZipFile(aab_path, 'r') as za:
-                  for n in sorted(za.namelist()):
+                  names = za.namelist()
+                  dex_f = [n for n in names if n.startswith('base/dex/') and n.endswith('.dex')]
+                  dex_b = sum(za.getinfo(n).file_size for n in dex_f)
+                  rep.append(f'- **DEX kód v AAB:** {len(dex_f)}x — {fmt_mb(dex_b)}')
+                  for n in sorted(names):
                       if n.startswith('base/lib/') and n.endswith('.so'):
                           parts = n.split('/')
                           ed = parse_elf(za.read(n))
@@ -253,7 +273,7 @@ jobs:
                               if not ed['ok16k']: all_ok = False
                               so_rows.append(f'  - `{parts[2]}/{parts[-1]}` ({ed["bits"]}-bit): **{al // 1024} KB** — ' + ('✅ 16 KB OK' if ed['ok16k'] else '❌ JEN 4 KB!'))
               if apk_path and os.path.isfile(apk_path):
-                  rep.append('- **APK:** `' + os.path.basename(apk_path) + '` — ' + fmt_mb(os.path.getsize(apk_path)))
+                  rep.append('- **APK balíček:** `' + os.path.basename(apk_path) + '` — **' + fmt_mb(os.path.getsize(apk_path)) + '**')
                   with open(apk_path, 'rb') as fa, zipfile.ZipFile(apk_path, 'r') as zp:
                       for zi in zp.infolist():
                           if zi.filename.startswith('lib/') and zi.filename.endswith('.so') and zi.compress_type == 0:
@@ -263,26 +283,171 @@ jobs:
                               doff = zi.header_offset + 30 + int.from_bytes(ln_b[0:2], 'little') + int.from_bytes(ln_b[2:4], 'little')
                               if is64 and (doff % 16384 != 0):
                                   all_ok = False; apk_issues.append(f'  - `{zi.filename}`: ZIP offset {doff} není zarovnán na 16 KB')
-              rep.append('- **Stav 16 KB zarovnání:** ' + ('🟢 VYHOVUJE' if all_ok else '🔴 NEVYHOVUJE!'))
+              rep.append('- **16 KB stránky paměti:** ' + (('🟢 VYHOVUJE (' + str(len(so_rows)) + ' .so knihoven)') if (all_ok and so_rows) else ('🟢 VYHOVUJE (čistý kód bez .so knihoven)' if all_ok else '🔴 NEVYHOVUJE!')))
               rep.extend(so_rows); rep.extend(apk_issues)
+
               abin = open('/tmp/android_cli_bin.txt', 'r').read().strip() if os.path.isfile('/tmp/android_cli_bin.txt') else ''
               if abin and os.path.isfile(abin):
                   try:
-                      an = subprocess.run([abin, f'--sdk={sdk_dir}', 'analyze', '--format=json', aab_path], capture_output=True, text=True, timeout=90)
+                      an = subprocess.run([abin, f'--sdk={sdk_dir}', 'analyze', '--format=json', aab_path], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
                       if an.returncode == 0 and an.stdout.strip():
-                          rep.append('```json')
-                          rep.append(an.stdout.strip()[:1200])
-                          rep.append('```')
-                  except Exception: pass
+                          ad = json.loads(an.stdout.strip())
+                          r0 = (ad.get('results') or [{}])[0]
+                          bres = (r0.get('optimization') or {}).get('bundleAnalysisResult') or {}
+                          r8m = bres.get('r8DexMarkerMetadata') or {}
+                          r8j = bres.get('r8Json') or {}
+                          r8s = r8j.get('stats') or {}
+                          ainfo = (r0.get('basic') or {}).get('appInfo') or {}
+                          perms = [p.get('name', '') for p in (r0.get('permissions') or []) if p.get('name')]
+                          rep.append('')
+                          rep.append('#### 🔍 Výsledek `android analyze`:')
+                          rep.append(f'- **Identifikace:** `{ainfo.get("packageName", "?")}` • verze `{ainfo.get("versionName", "?")}` (`versionCode {ainfo.get("versionCode", "?")}`) • AGP `{bres.get("agpVersion", "?")}`')
+                          if r8m.get('r8Enabled'):
+                              sh_pct = round(float(r8s.get('shrinkingRatio', 0)) * 100, 1)
+                              ob_pct = round(float(r8s.get('obfuscationRatio', 0)) * 100, 1)
+                              rep.append(f'- **R8 Minifikace:** 🟢 **Zapnuto** (Full Mode: `{r8m.get("fullModeEnabled")}`, R8 `{r8j.get("version", "?")}`, redukce `{sh_pct} %`, obfuskace `{ob_pct} %`)')
+                          else:
+                              rep.append('- **R8 Minifikace:** ⚪ Vypnuto (pouze D8 kompilace)')
+                          ext_perms = [p for p in perms if not p.endswith('.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION')]
+                          if not ext_perms:
+                              rep.append('- **Oprávnění v AndroidManifest.xml:** 🟢 Žádná citlivá oprávnění (čistý manifest)')
+                          else:
+                              rep.append('- **Oprávnění v AndroidManifest.xml (' + str(len(ext_perms)) + 'x):** `' + '`, `'.join(ext_perms) + '`')
+                  except Exception as e_an:
+                      rep.append(f'- ⚠️ `android analyze` upozornění: `{e_an}`')
+
+                  rep.append('')
+                  if not run_previews:
+                      rep.append('#### 🎨 Náhledy `@Preview`: přeskočeno v režimu Publikace do obchodů (rychlá cesta)')
+                  else:
+                      has_prev_src = False
+                      for sroot in ['androidApp/src', 'composeApp/src', 'app/src']:
+                          if not os.path.isdir(sroot): continue
+                          for rd, _, fls in os.walk(sroot):
+                              for fn in fls:
+                                  if fn.endswith('.kt'):
+                                      try:
+                                          if '@Preview' in open(os.path.join(rd, fn), 'r', encoding='utf-8', errors='ignore').read():
+                                              has_prev_src = True; break
+                                      except Exception: pass
+                              if has_prev_src: break
+                          if has_prev_src: break
+                      if not has_prev_src:
+                          rep.append('#### 🎨 Náhledy `@Preview`: v projektu zatím nejsou žádné `@Preview` funkce')
+                      else:
+                          rep.append(f'#### 🎨 Google Android CLI `@Preview` render (`:{and_mod}` → PNG):')
+                          try:
+                              t_p0 = time.time()
+                              lr = subprocess.run([abin, f'--sdk={sdk_dir}', 'preview', 'list', '--all', '--format=json', f':{and_mod}'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)
+                              fqns, labels_by_fqn = [], {}
+                              if lr.returncode == 0 and (lr.stdout or '').strip():
+                                  out_l = lr.stdout.strip()
+                                  dec = json.JSONDecoder()
+                                  for pos in range(len(out_l)):
+                                      if out_l[pos] == '{':
+                                          try:
+                                              lobj, _ = dec.raw_decode(out_l[pos:])
+                                              for pv in (lobj.get('previews') or []):
+                                                  mf = pv.get('methodFqn', '')
+                                                  if mf and mf not in fqns:
+                                                      fqns.append(mf)
+                                                      labels_by_fqn[mf] = pv.get('name') or mf.split('.')[-1]
+                                              break
+                                          except Exception: pass
+                              fqns = fqns[:6]
+                              if not fqns:
+                                  rep.append('- ℹ️ `android preview list` nenašel žádné bezparametrové `@Preview` funkce.')
+                              else:
+                                  rcmd = [abin, f'--sdk={sdk_dir}', 'preview', 'render', '--component-tree', '--format=json', f'--output={prev_dir}'] + [f'--fqn={f}' for f in fqns] + [f':{and_mod}']
+                                  rr = subprocess.run(rcmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=240)
+                                  subprocess.run([abin, f'--sdk={sdk_dir}', 'preview', 'release'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                                  dt_p = time.time() - t_p0
+                                  for rd, _, fls in os.walk(prev_dir):
+                                      for fn in sorted(fls):
+                                          fp = os.path.join(rd, fn)
+                                          if fn.lower().endswith('.png'): found_pngs.append(fp)
+                                          elif fn.lower().endswith('.json'): found_trees.append(fp)
+                                  rep.append(f'- **Vykresleno:** `{len(found_pngs)}` PNG snímků za `{dt_p:.1f} s` (exit `{rr.returncode}`)')
+                                  for idx_p, fp in enumerate(found_pngs[:6]):
+                                      raw_b = open(fp, 'rb').read()
+                                      w_px = int.from_bytes(raw_b[16:20], 'big') if len(raw_b) >= 24 and raw_b[:8] == b'\x89PNG\r\n\x1a\n' else 0
+                                      h_px = int.from_bytes(raw_b[20:24], 'big') if w_px else 0
+                                      dims = f'{w_px}x{h_px} px' if w_px else 'PNG'
+                                      kb_val = round(len(raw_b) / 1024.0, 1)
+                                      bn = os.path.basename(fp)
+                                      rep.append(f'  - `{bn}` — **{dims}**, {kb_val} KB')
+                                      d_uri = ''
+                                      try:
+                                          from PIL import Image
+                                          im = Image.open(io.BytesIO(raw_b)).convert('RGB')
+                                          im.thumbnail((420, 960))
+                                          jb_io = io.BytesIO()
+                                          im.save(jb_io, format='JPEG', quality=80, optimize=True)
+                                          jb = jb_io.getvalue()
+                                          if len(jb) > 0 and len(jb) <= 48000:
+                                              d_uri = 'data:image/jpeg;base64,' + base64.b64encode(jb).decode('ascii')
+                                      except Exception: pass
+                                      if not d_uri:
+                                          tmp_jp = f'/tmp/stavitel_pv_{idx_p}.jpg'
+                                          for conv_cmd in [
+                                              ['ffmpeg', '-y', '-loglevel', 'error', '-i', fp, '-vf', 'scale=420:-1', '-q:v', '6', tmp_jp],
+                                              ['convert', fp, '-resize', '420x', '-quality', '80', tmp_jp]
+                                          ]:
+                                              if os.path.isfile(tmp_jp): os.remove(tmp_jp)
+                                              try:
+                                                  subprocess.run(conv_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                                                  if os.path.isfile(tmp_jp) and os.path.getsize(tmp_jp) > 0 and os.path.getsize(tmp_jp) <= 48000:
+                                                      d_uri = 'data:image/jpeg;base64,' + base64.b64encode(open(tmp_jp, 'rb').read()).decode('ascii')
+                                                      break
+                                              except Exception: pass
+                                      if not d_uri and len(raw_b) <= 65000:
+                                          d_uri = 'data:image/png;base64,' + base64.b64encode(raw_b).decode('ascii')
+                                      if d_uri:
+                                          lbl_short = bn.rsplit('_', 2)[0] if '_' in bn else bn
+                                          inline_previews.append({'name': bn, 'label': lbl_short, 'dims': dims, 'kb': kb_val, 'data_uri': d_uri})
+                          except Exception as e_pv:
+                              rep.append(f'- ⚠️ `android preview` upozornění: `{e_pv}`')
+
           md = NL.join(rep) + NL
           print(md)
           open('composeApp/build/outputs/android_cli_report.md', 'w', encoding='utf-8').write(md)
           sp = os.environ.get('GITHUB_STEP_SUMMARY', '')
           if sp:
               with open(sp, 'a', encoding='utf-8') as sf: sf.write(md)
+          gh_tok, repo_full = os.environ.get('GH_TOKEN', '').strip(), os.environ.get('REPO_FULL', '').strip()
+          if gh_tok and repo_full and aab_path:
+              def gh_api(url, method='GET', data=None, ctype='application/json'):
+                  h = {'Authorization': f'Bearer {gh_tok}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'Stavitel-AndroidCLI-Audit'}
+                  if data is not None: h['Content-Type'] = ctype
+                  req = urllib.request.Request(url, data=data, headers=h, method=method)
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      raw = r.read()
+                      return json.loads(raw.decode('utf-8')) if raw else {}
+              try:
+                  rel_body = md
+                  if inline_previews:
+                      marker = LT + '!--STAVITEL_PREVIEWS_JSON:' + json.dumps(inline_previews) + ':END_STAVITEL_PREVIEWS--' + GT
+                      if len(rel_body) + len(marker) < 118000:
+                          rel_body = rel_body + NL + marker
+                  rel = None
+                  try: rel = gh_api(f'https://api.github.com/repos/{repo_full}/releases/tags/diag-latest')
+                  except Exception: rel = None
+                  payload = json.dumps({'tag_name': 'diag-latest', 'name': 'Android CLI Audit & @Preview', 'body': rel_body, 'prerelease': True}).encode('utf-8')
+                  rel_obj = gh_api(f'https://api.github.com/repos/{repo_full}/releases/{rel["id"]}', method='PATCH', data=payload) if (rel and rel.get('id')) else gh_api(f'https://api.github.com/repos/{repo_full}/releases', method='POST', data=payload)
+                  rid = rel_obj.get('id') if isinstance(rel_obj, dict) else None
+                  if rid and (found_pngs or found_trees):
+                      for old_a in (rel_obj.get('assets') or []):
+                          if isinstance(old_a, dict) and old_a.get('id'):
+                              try: gh_api(f'https://api.github.com/repos/{repo_full}/releases/assets/{old_a["id"]}', method='DELETE')
+                              except Exception: pass
+                      for afp in (found_pngs + found_trees)[:10]:
+                          anm = os.path.basename(afp)
+                          ct = 'image/png' if anm.lower().endswith('.png') else 'application/json'
+                          gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid}/assets?name={urllib.parse.quote(anm)}', method='POST', data=open(afp, 'rb').read(), ctype=ct)
+              except Exception as e_gh: print('diag-latest warn:', e_gh)
           PYEOF
       - name: Upload Android Artifacts (.apk & .aab)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.APP_NAME }}-Android-APK-AAB
           path: |
@@ -426,9 +591,9 @@ jobs:
     if: true
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up JDK 21 LTS
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -1104,8 +1269,7 @@ jobs:
           fi
       - name: Upload iOS Artifact (.ipa)
         if: env.BUILD_IOS == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.APP_NAME }}-iOS-IPA
           path: build/ios/ipa/*.ipa
-# Sync: 2026-12-07T14:31:02.688Z
