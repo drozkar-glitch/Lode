@@ -6,6 +6,9 @@ on:
       - "**.md"
       - "**.html"
   workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
 env:
   APP_NAME: "Lode"
   BUNDLE_ID: "cz.mares.lode"
@@ -27,11 +30,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up JDK 17
+      - name: Set up JDK 21 LTS
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
           cache: 'gradle'
       - name: Detect Package Name and Prepare Build Number
         run: |
@@ -46,7 +49,7 @@ jobs:
           if [ ! -f "gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             mkdir -p /tmp/gw_init
             echo 'rootProject.name = "init"' > /tmp/gw_init/settings.gradle.kts
-            cd /tmp/gw_init && gradle wrapper --gradle-version 8.7 --no-daemon && cd - > /dev/null
+            GW_VER=$(sed -n 's/.*gradle-\([0-9.]*\)-.*/\1/p' gradle/wrapper/gradle-wrapper.properties 2>/dev/null | head -n 1); if [ -z "$GW_VER" ]; then if [ -f "androidApp/build.gradle.kts" ] || grep -q 'version "9\.' build.gradle.kts 2>/dev/null; then GW_VER="9.9.3"; else GW_VER="8.11.1"; fi; fi; cd /tmp/gw_init && gradle wrapper --gradle-version "$GW_VER" --no-daemon && cd - > /dev/null
             cp -f /tmp/gw_init/gradlew . && cp -rf /tmp/gw_init/gradle .
           fi
           chmod +x gradlew
@@ -91,21 +94,193 @@ jobs:
             DETECTED_ALIAS=$(keytool -J-Duser.language=en -list -v -keystore /tmp/android_keystore.jks -storepass "$CM_KEYSTORE_PASSWORD" 2>/dev/null | sed -n 's/^Alias name: //p' | head -n 1 | tr -d '\r\n ')
             if [ -n "$DETECTED_ALIAS" ]; then echo "CM_KEY_ALIAS=$DETECTED_ALIAS" >> $GITHUB_ENV; fi
           fi
+      - name: Ensure Android SDK & Latest Android CLI
+        run: |
+          python3 - << 'PYSDK'
+          import os, re, glob, shutil, hashlib, subprocess, urllib.request, xml.etree.ElementTree as ET
+          NL = chr(10)
+          sdk_dir = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'
+          os.makedirs(sdk_dir, exist_ok=True)
+          subprocess.run(['sudo', 'chmod', '-R', 'a+rwX', sdk_dir], check=False)
+          open('local.properties', 'w', encoding='utf-8').write(f'sdk.dir={sdk_dir}' + NL)
+          lic_dir = os.path.join(sdk_dir, 'licenses')
+          os.makedirs(lic_dir, exist_ok=True)
+          repo_urls = []
+          for al in ['addons_list-6.xml', 'addons_list-5.xml', 'addons_list-4.xml']:
+              try:
+                  req = urllib.request.Request('https://dl.google.com/android/repository/' + al, headers={'User-Agent': 'Stavitel-SDK'})
+                  rx = ET.fromstring(urllib.request.urlopen(req, timeout=15).read())
+                  for el in rx.iter():
+                      if el.tag.endswith('url') and el.text and 'repository2' in el.text:
+                          u = el.text.strip()
+                          full_u = u if u.startswith('http') else ('https://dl.google.com/android/repository/' + u)
+                          if full_u not in repo_urls: repo_urls.append(full_u)
+              except Exception: pass
+          for fb in ['repository2-5.xml', 'repository2-4.xml', 'repository2-3.xml']:
+              fu = 'https://dl.google.com/android/repository/' + fb
+              if fu not in repo_urls: repo_urls.append(fu)
+          cmd_zips = []
+          for rurl in repo_urls:
+              try:
+                  req = urllib.request.Request(rurl, headers={'User-Agent': 'Stavitel-SDK'})
+                  root = ET.fromstring(urllib.request.urlopen(req, timeout=25).read())
+                  for el in root.iter():
+                      t = el.tag.split('}')[-1]
+                      if t == 'license' and el.attrib.get('id') and el.text:
+                          lid = el.attrib['id']
+                          h1 = hashlib.sha1(el.text.encode('utf-8')).hexdigest()
+                          lp = os.path.join(lic_dir, lid)
+                          cur = open(lp, 'r', encoding='utf-8', errors='ignore').read() if os.path.isfile(lp) else ''
+                          if h1 not in cur:
+                              with open(lp, 'a', encoding='utf-8') as lf: lf.write(NL + h1 + NL)
+                      elif t == 'url' and el.text and 'commandlinetools-linux' in el.text and el.text.strip().endswith('.zip'):
+                          cmd_zips.append(el.text.strip())
+              except Exception: pass
+          try:
+              subprocess.run(['bash', '-c', 'curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash'], capture_output=True, text=True, timeout=60)
+          except Exception: pass
+          home = os.path.expanduser('~')
+          cands_bin = [os.path.join(home, '.local/bin/android'), os.path.join(home, '.android/bin/android'), os.path.join(home, 'bin/android')] + glob.glob('/tmp/cmdtools_ext/**/android', recursive=True)
+          android_bin = next((c for c in cands_bin if os.path.isfile(c) and os.access(c, os.X_OK)), '')
+          if not android_bin and cmd_zips:
+              best_z = max(cmd_zips, key=lambda s: [int(n) for n in re.findall(r'\d+', s)] or [0])
+              dl_url = best_z if best_z.startswith('http') else ('https://dl.google.com/android/repository/' + best_z)
+              try:
+                  urllib.request.urlretrieve(dl_url, '/tmp/cmdtools_latest.zip')
+                  shutil.rmtree('/tmp/cmdtools_ext', ignore_errors=True)
+                  os.makedirs('/tmp/cmdtools_ext', exist_ok=True)
+                  subprocess.run(['unzip', '-q', '-o', '/tmp/cmdtools_latest.zip', '-d', '/tmp/cmdtools_ext'], check=True)
+                  for rd, _, fls in os.walk('/tmp/cmdtools_ext'):
+                      if 'android' in fls:
+                          android_bin = os.path.join(rd, 'android')
+                          os.chmod(android_bin, 0o755)
+                          break
+              except Exception: pass
+          if android_bin:
+              open('/tmp/android_cli_bin.txt', 'w', encoding='utf-8').write(android_bin)
+          gsrc = ''
+          for gp in ['androidApp/build.gradle.kts', 'composeApp/build.gradle.kts', 'app/build.gradle.kts']:
+              if os.path.isfile(gp): gsrc += NL + open(gp, 'r', encoding='utf-8').read()
+          req_plats = []
+          m_rel = re.search(r'release\s*\(\s*(\d+)\s*\)\s*\{[^}]*minorApiLevel\s*=\s*(\d+)', gsrc)
+          if m_rel: req_plats.append(f'{m_rel.group(1)}.{m_rel.group(2)}')
+          for m_cs in re.findall(r'compileSdk\s*=\s*(\d+)', gsrc):
+              req_plats.append(f'{m_cs}.0' if int(m_cs) >= 37 else m_cs)
+          if os.path.isfile('androidApp/build.gradle.kts') and '37.2' not in req_plats: req_plats.append('37.2')
+          if not req_plats: req_plats.append('36')
+          yes_in = ('y' + NL) * 60
+          for rp in dict.fromkeys(req_plats):
+              pdir = os.path.join(sdk_dir, 'platforms', f'android-{rp}')
+              if android_bin and not os.path.isdir(pdir):
+                  for tgt in [f'platforms/android-{rp}', f'platforms;android-{rp}']:
+                      if os.path.isdir(pdir): break
+                      try: subprocess.run([android_bin, f'--sdk={sdk_dir}', 'sdk', 'install', tgt], input=yes_in, capture_output=True, text=True, timeout=120)
+                      except Exception: pass
+          print('Pripravene Android SDK platformy:', ', '.join(req_plats))
+          PYSDK
       - name: Build Android Release AAB and APK
         run: |
-          if [ -f "composeApp/build.gradle.kts" ]; then
-            sed -i "s/versionName = \"[0-9.]*\\.\$ciBuildNumber\"/versionName = \"${APP_VERSION}.\$ciBuildNumber\"/g" composeApp/build.gradle.kts || true
-            sed -i "s/versionName = \"[0-9.]*\\.\\\${ciBuildNumber}\"/versionName = \"${APP_VERSION}.\\\${ciBuildNumber}\"/g" composeApp/build.gradle.kts || true
+          AND_MOD="composeApp"
+          if [ -f "androidApp/build.gradle.kts" ]; then
+            AND_MOD="androidApp"
+          elif [ ! -f "composeApp/build.gradle.kts" ] && [ -f "app/build.gradle.kts" ]; then
+            AND_MOD="app"
+          fi
+          echo "Aktivni Android aplikacni modul: :${AND_MOD}"
+          if [ -f "${AND_MOD}/build.gradle.kts" ]; then
+            sed -i "s/versionName = \"[0-9.]*\\.\$ciBuildNumber\"/versionName = \"${APP_VERSION}.\$ciBuildNumber\"/g" ${AND_MOD}/build.gradle.kts || true
+            sed -i "s/versionName = \"[0-9.]*\\.\\\${ciBuildNumber}\"/versionName = \"${APP_VERSION}.\\\${ciBuildNumber}\"/g" ${AND_MOD}/build.gradle.kts || true
           fi
           for gw_try in 1 2 3; do
-            ./gradlew :composeApp:bundleRelease :composeApp:assembleRelease --no-daemon && break
+            ./gradlew :${AND_MOD}:bundleRelease :${AND_MOD}:assembleRelease --no-daemon && break
             if [ "$gw_try" -eq 3 ]; then exit 1; fi
             echo "⚠️ Vypadek site (dl.google.com), opakuji Android build ($gw_try/3) za 15 s..."
             sleep 15
           done
           VERSION_NAME="${APP_VERSION}.${PROJECT_BUILD_NUMBER}"
+          if [ "$AND_MOD" != "composeApp" ]; then
+            mkdir -p composeApp/build/outputs/bundle/release composeApp/build/outputs/apk/release
+            for f in "${AND_MOD}"/build/outputs/bundle/release/*.aab; do
+              [ -f "$f" ] && cp -f "$f" "composeApp/build/outputs/bundle/release/$(basename "$f" | sed "s/^${AND_MOD}-/composeApp-/")"
+            done
+            for f in "${AND_MOD}"/build/outputs/apk/release/*.apk; do
+              [ -f "$f" ] && cp -f "$f" "composeApp/build/outputs/apk/release/$(basename "$f" | sed "s/^${AND_MOD}-/composeApp-/")"
+            done
+          fi
           mv composeApp/build/outputs/apk/release/composeApp-release.apk "composeApp/build/outputs/apk/release/${APP_NAME}-${VERSION_NAME}.apk"
           mv composeApp/build/outputs/bundle/release/composeApp-release.aab "composeApp/build/outputs/bundle/release/${APP_NAME}-${VERSION_NAME}.aab"
+      - name: Android CLI Analyze & 16 KB Page Size Check
+        run: |
+          python3 - << 'PYEOF'
+          import os, glob, json, zipfile, subprocess
+          NL = chr(10)
+          sdk_dir = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'
+          os.makedirs('composeApp/build/outputs', exist_ok=True)
+          aab_list = sorted(glob.glob('composeApp/build/outputs/bundle/release/*.aab'))
+          apk_list = sorted(glob.glob('composeApp/build/outputs/apk/release/*.apk'))
+          aab_path = aab_list[0] if aab_list else ''
+          apk_path = apk_list[0] if apk_list else ''
+          def fmt_mb(sz): return f'{sz / 1048576.0:.2f} MB ({sz:,} B)'
+          def parse_elf(raw):
+              if len(raw) < 64 or raw[:4] != bytes([127, 69, 76, 70]): return {'elf': False}
+              cls = raw[4]
+              end = 'little' if raw[5] == 1 else 'big'
+              aligns = []
+              if cls == 2:
+                  phoff, phent, phnum = int.from_bytes(raw[32:40], end), int.from_bytes(raw[54:56], end), int.from_bytes(raw[56:58], end)
+                  for i in range(phnum):
+                      o = phoff + i * phent
+                      if o + 56 <= len(raw) and int.from_bytes(raw[o:o+4], end) == 1: aligns.append(int.from_bytes(raw[o+48:o+56], end))
+              elif cls == 1:
+                  phoff, phent, phnum = int.from_bytes(raw[28:32], end), int.from_bytes(raw[42:44], end), int.from_bytes(raw[44:46], end)
+                  for i in range(phnum):
+                      o = phoff + i * phent
+                      if o + 32 <= len(raw) and int.from_bytes(raw[o:o+4], end) == 1: aligns.append(int.from_bytes(raw[o+28:o+32], end))
+              min_al = min(aligns) if aligns else 0
+              is64 = (cls == 2)
+              return {'elf': True, 'bits': 64 if is64 else 32, 'align': min_al, 'ok16k': (not is64) or (min_al >= 16384)}
+          rep = ['### 🛡️ Kontrola 16 KB stránek paměti & Google Android CLI']
+          if aab_path and os.path.isfile(aab_path):
+              so_rows, apk_issues, all_ok = [], [], True
+              rep.append('- **AAB:** `' + os.path.basename(aab_path) + '` — ' + fmt_mb(os.path.getsize(aab_path)))
+              with zipfile.ZipFile(aab_path, 'r') as za:
+                  for n in sorted(za.namelist()):
+                      if n.startswith('base/lib/') and n.endswith('.so'):
+                          parts = n.split('/')
+                          ed = parse_elf(za.read(n))
+                          if ed.get('elf'):
+                              al = ed['align']
+                              if not ed['ok16k']: all_ok = False
+                              so_rows.append(f'  - `{parts[2]}/{parts[-1]}` ({ed["bits"]}-bit): **{al // 1024} KB** — ' + ('✅ 16 KB OK' if ed['ok16k'] else '❌ JEN 4 KB!'))
+              if apk_path and os.path.isfile(apk_path):
+                  rep.append('- **APK:** `' + os.path.basename(apk_path) + '` — ' + fmt_mb(os.path.getsize(apk_path)))
+                  with open(apk_path, 'rb') as fa, zipfile.ZipFile(apk_path, 'r') as zp:
+                      for zi in zp.infolist():
+                          if zi.filename.startswith('lib/') and zi.filename.endswith('.so') and zi.compress_type == 0:
+                              is64 = ('arm64-v8a' in zi.filename or 'x86_64' in zi.filename)
+                              fa.seek(zi.header_offset + 26)
+                              ln_b = fa.read(4)
+                              doff = zi.header_offset + 30 + int.from_bytes(ln_b[0:2], 'little') + int.from_bytes(ln_b[2:4], 'little')
+                              if is64 and (doff % 16384 != 0):
+                                  all_ok = False; apk_issues.append(f'  - `{zi.filename}`: ZIP offset {doff} není zarovnán na 16 KB')
+              rep.append('- **Stav 16 KB zarovnání:** ' + ('🟢 VYHOVUJE' if all_ok else '🔴 NEVYHOVUJE!'))
+              rep.extend(so_rows); rep.extend(apk_issues)
+              abin = open('/tmp/android_cli_bin.txt', 'r').read().strip() if os.path.isfile('/tmp/android_cli_bin.txt') else ''
+              if abin and os.path.isfile(abin):
+                  try:
+                      an = subprocess.run([abin, f'--sdk={sdk_dir}', 'analyze', '--format=json', aab_path], capture_output=True, text=True, timeout=90)
+                      if an.returncode == 0 and an.stdout.strip():
+                          rep.append('```json')
+                          rep.append(an.stdout.strip()[:1200])
+                          rep.append('```')
+                  except Exception: pass
+          md = NL.join(rep) + NL
+          print(md)
+          open('composeApp/build/outputs/android_cli_report.md', 'w', encoding='utf-8').write(md)
+          sp = os.environ.get('GITHUB_STEP_SUMMARY', '')
+          if sp:
+              with open(sp, 'a', encoding='utf-8') as sf: sf.write(md)
+          PYEOF
       - name: Upload Android Artifacts (.apk & .aab)
         uses: actions/upload-artifact@v4
         with:
@@ -252,11 +427,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Set up JDK 17
+      - name: Set up JDK 21 LTS
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
           cache: 'gradle'
       - name: Fetch Signing Keys from Private Vault (ios-keys)
         env:
@@ -279,6 +454,32 @@ jobs:
           export PATH="$HOME/Library/Python/3.9/bin:$HOME/Library/Python/3.11/bin:$HOME/Library/Python/3.12/bin:$HOME/Library/Python/3.13/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
           BUILD_NUM=$(( ${GITHUB_RUN_NUMBER:-1} + 100 ))
           export PROJECT_BUILD_NUMBER="${BUILD_NUM}"
+          python3 - << 'PYMACSDK'
+          import os, hashlib, urllib.request, xml.etree.ElementTree as ET
+          sdk_d = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or os.path.expanduser('~/Library/Android/sdk')
+          os.makedirs(os.path.join(sdk_d, 'licenses'), exist_ok=True)
+          open('local.properties', 'w', encoding='utf-8').write('sdk.dir=' + sdk_d + chr(10))
+          urls = ['https://dl.google.com/android/repository/repository2-4.xml', 'https://dl.google.com/android/repository/repository2-3.xml']
+          for al in ['addons_list-6.xml', 'addons_list-5.xml']:
+              try:
+                  rx = ET.fromstring(urllib.request.urlopen('https://dl.google.com/android/repository/' + al, timeout=15).read())
+                  for el in rx.iter():
+                      if el.tag.endswith('url') and el.text and 'repository2' in el.text:
+                          u = el.text.strip()
+                          urls.insert(0, u if u.startswith('http') else ('https://dl.google.com/android/repository/' + u))
+              except Exception: pass
+          for u in dict.fromkeys(urls):
+              try:
+                  rt = ET.fromstring(urllib.request.urlopen(u, timeout=20).read())
+                  for el in rt.iter():
+                      if el.tag.endswith('license') and el.attrib.get('id') and el.text:
+                          lp = os.path.join(sdk_d, 'licenses', el.attrib['id'])
+                          h1 = hashlib.sha1(el.text.encode('utf-8')).hexdigest()
+                          cur = open(lp, 'r', errors='ignore').read() if os.path.isfile(lp) else ''
+                          if h1 not in cur:
+                              with open(lp, 'a', encoding='utf-8') as f: f.write(chr(10) + h1 + chr(10))
+              except Exception: pass
+          PYMACSDK
           if [ -f "composeApp/build.gradle.kts" ]; then
             DETECTED_PKG=$(sed -n 's/.*applicationId[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' composeApp/build.gradle.kts | head -n 1 | tr -d '\r\n ')
             if [ -n "$DETECTED_PKG" ]; then export BUNDLE_ID="$DETECTED_PKG"; echo "BUNDLE_ID=${DETECTED_PKG}" >> $GITHUB_ENV; fi
@@ -287,7 +488,7 @@ jobs:
           if [ ! -f "gradlew" ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             mkdir -p /tmp/gw_init
             echo 'rootProject.name = "init"' > /tmp/gw_init/settings.gradle.kts
-            cd /tmp/gw_init && gradle wrapper --gradle-version 8.7 --no-daemon && cd - > /dev/null
+            GW_VER=$(sed -n 's/.*gradle-\([0-9.]*\)-.*/\1/p' gradle/wrapper/gradle-wrapper.properties 2>/dev/null | head -n 1); if [ -z "$GW_VER" ]; then if [ -f "androidApp/build.gradle.kts" ] || grep -q 'version "9\.' build.gradle.kts 2>/dev/null; then GW_VER="9.9.3"; else GW_VER="8.11.1"; fi; fi; cd /tmp/gw_init && gradle wrapper --gradle-version "$GW_VER" --no-daemon && cd - > /dev/null
             cp -f /tmp/gw_init/gradlew . && cp -rf /tmp/gw_init/gradle .
           fi
           chmod +x gradlew
@@ -907,3 +1108,4 @@ jobs:
         with:
           name: ${{ env.APP_NAME }}-iOS-IPA
           path: build/ios/ipa/*.ipa
+# Sync: 2026-12-07T14:26:42.684Z
