@@ -13,10 +13,13 @@ import androidx.compose.ui.graphics.Color
 @Immutable
 data class PaperPalette(
     val paperBackground: Color,
+    val paperHole: Color,
     val gridLine: Color,
     val gridMajorLine: Color,
     val marginLine: Color,
     val axisText: Color,
+    val axisHighlightFill: Color,
+    val axisHighlightText: Color,
     val penBlue: Color,
     val penShipFill: Color,
     val hitRed: Color,
@@ -33,16 +36,19 @@ data class PaperPalette(
 )
 
 private val LightPaperPalette = PaperPalette(
-    paperBackground = Color(0xFFFCFBF7),
+    paperBackground = Color(0xFFFCFBF6),
+    paperHole = Color(0xFFE2E8F0),
     gridLine = Color(0xFFAECBE8),
-    gridMajorLine = Color(0xFF75A2D1),
+    gridMajorLine = Color(0xFF6A99CC),
     marginLine = Color(0xFFE58A8A),
-    axisText = Color(0xFF234163),
+    axisText = Color(0xFF1F3C5E),
+    axisHighlightFill = Color(0x38E67E22),
+    axisHighlightText = Color(0xFF9C4200),
     penBlue = Color(0xFF17469E),
-    penShipFill = Color(0x2417469E),
+    penShipFill = Color(0x2617469E),
     hitRed = Color(0xFFD32F2F),
     hitFill = Color(0x26D32F2F),
-    sunkFill = Color(0x38B71C1C),
+    sunkFill = Color(0x3AB71C1C),
     missDot = Color(0xFF1E5AA8),
     haloTick = Color(0xFF56789E),
     haloFill = Color(0x2890AFCF),
@@ -55,10 +61,13 @@ private val LightPaperPalette = PaperPalette(
 
 private val DarkPaperPalette = PaperPalette(
     paperBackground = Color(0xFF0D1829),
+    paperHole = Color(0xFF1A2D49),
     gridLine = Color(0xFF28466C),
-    gridMajorLine = Color(0xFF4371A8),
+    gridMajorLine = Color(0xFF4778B2),
     marginLine = Color(0xFF8C3B4D),
     axisText = Color(0xFFB8D0EB),
+    axisHighlightFill = Color(0x3DFFB74D),
+    axisHighlightText = Color(0xFFFFD180),
     penBlue = Color(0xFF64B5F6),
     penShipFill = Color(0x2E42A5F5),
     hitRed = Color(0xFFFF5252),
@@ -85,12 +94,12 @@ private val LightColors = lightColorScheme(
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFD5ECF8),
     onSecondaryContainer = Color(0xFF0B2C3D),
-    background = Color(0xFFF2F5FA),
+    background = Color(0xFFF0F4FA),
     onBackground = Color(0xFF101C2C),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF101C2C),
-    surfaceVariant = Color(0xFFE4ECF5),
-    onSurfaceVariant = Color(0xFF3F5269),
+    surfaceVariant = Color(0xFFE3ECF5),
+    onSurfaceVariant = Color(0xFF3E5168),
     error = Color(0xFFC62828),
     onError = Color(0xFFFFFFFF)
 )
@@ -116,11 +125,19 @@ private val DarkColors = darkColorScheme(
 
 @Composable
 fun LodeTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.AUTO,
+    darkThemeOverride: Boolean? = null,
     content: @Composable () -> Unit
 ) {
-    val colors = if (darkTheme) DarkColors else LightColors
-    val paper = if (darkTheme) DarkPaperPalette else LightPaperPalette
+    val systemDark = isSystemInDarkTheme()
+    val useDark = darkThemeOverride ?: when (themeMode) {
+        ThemeMode.AUTO -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+    val colors = if (useDark) DarkColors else LightColors
+    val paper = if (useDark) DarkPaperPalette else LightPaperPalette
 
     CompositionLocalProvider(LocalPaperPalette provides paper) {
         MaterialTheme(

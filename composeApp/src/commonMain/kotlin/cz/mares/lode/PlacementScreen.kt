@@ -59,6 +59,8 @@ fun PlacementScreen(
         BattleshipEngine.findConflictingShipIds(placedShips)
     }
 
+    val isFleetReady = placedShips.size == templates.size && conflictingIds.isEmpty()
+
     val previewValid = remember(draggingShip, placedShips) {
         val candidate = draggingShip
         if (candidate == null) true else BattleshipEngine.canPlaceShip(candidate, placedShips)
@@ -207,7 +209,7 @@ fun PlacementScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isPortrait = maxHeight >= maxWidth
         val boardMaxWidth = if (isPortrait) {
-            val availableForBoard = (maxHeight - 332.dp).coerceAtLeast(260.dp)
+            val availableForBoard = (maxHeight - 336.dp).coerceAtLeast(256.dp)
             minOf(maxWidth, availableForBoard)
         } else {
             minOf(maxWidth, 420.dp)
@@ -234,7 +236,7 @@ fun PlacementScreen(
                             feedback.onTap()
                             onBack()
                         },
-                        modifier = Modifier.heightIn(min = 40.dp),
+                        modifier = Modifier.heightIn(min = 42.dp),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
@@ -248,11 +250,12 @@ fun PlacementScreen(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = "Flotila (${placedShips.size}/10)",
+                        text = if (isFleetReady) "Flotila připravena (10/10 ✓)" else "Flotila (${placedShips.size}/10)",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (isFleetReady) palette.validGreen else MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = modeSubtitle,
@@ -274,7 +277,7 @@ fun PlacementScreen(
                     placedShips
                 },
                 showAllShips = true,
-                marks = remember { BattleshipEngine.emptyMarks() },
+                marks = BattleshipEngine.emptyMarks(),
                 selectedShipId = selectedItemId,
                 conflictingShipIds = conflictingIds,
                 previewShip = draggingShip,
@@ -412,7 +415,7 @@ fun PlacementScreen(
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                 ) {
                     Text(
-                        text = "Vyčistit",
+                        text = "🧹 Vyčistit",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -593,7 +596,7 @@ fun PlacementScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
                 Text(
-                    text = "✓ Zkontrolovat kolize a uzamknout flotilu",
+                    text = if (isFleetReady) "✓ Uzamknout flotilu a vyplout do bitvy" else "✓ Zkontrolovat kolize a uzamknout flotilu",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,

@@ -1,9 +1,34 @@
 package cz.mares.lode
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlin.math.abs
 
 const val GRID_SIZE = 10
+
+enum class ThemeMode(val key: String, val badge: String, val label: String) {
+    AUTO("auto", "🌗 Auto", "Podle systému"),
+    LIGHT("light", "☀️ Den", "Světlý sešit"),
+    DARK("dark", "🌙 Noc", "Noční radar");
+
+    fun next(): ThemeMode = when (this) {
+        AUTO -> LIGHT
+        LIGHT -> DARK
+        DARK -> AUTO
+    }
+
+    companion object {
+        fun fromKey(key: String?): ThemeMode =
+            entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+@Serializable
+data class LocalCategoryStats(
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val bestShots: Int = 999
+)
 
 @Serializable
 data class Coord(val x: Int, val y: Int) {
@@ -17,12 +42,15 @@ data class Coord(val x: Int, val y: Int) {
     ).filter { it.inBounds() }
 
     fun neighbors8(): List<Coord> {
-        val result = mutableListOf<Coord>()
+        val result = ArrayList<Coord>(8)
         for (dy in -1..1) {
             for (dx in -1..1) {
                 if (dx == 0 && dy == 0) continue
-                val c = Coord(x + dx, y + dy)
-                if (c.inBounds()) result.add(c)
+                val nx = x + dx
+                val ny = y + dy
+                if (nx in 0 until GRID_SIZE && ny in 0 until GRID_SIZE) {
+                    result.add(Coord(nx, ny))
+                }
             }
         }
         return result
@@ -49,31 +77,49 @@ enum class ShipKind(
     FRIGATE_2("L2", "Torpédoborec (2)", 2, true),
     SUBMARINE_1("S1", "Ponorka (1)", 1, false);
 
-    private fun baseOffsets(): List<Coord> = when (this) {
-        CRUISER_T -> listOf(Coord(0, 0), Coord(1, 0), Coord(2, 0), Coord(1, 1))
-        DESTROYER_3 -> listOf(Coord(0, 0), Coord(1, 0), Coord(2, 0))
-        FRIGATE_2 -> listOf(Coord(0, 0), Coord(1, 0))
-        SUBMARINE_1 -> listOf(Coord(0, 0))
+    private val cachedOffsets: Array<List<Coord>>
+    private val cachedWidths: IntArray
+    private val cachedHeights: IntArray
+
+    init {
+        val base = when (name) {
+            "CRUISER_T" -> listOf(Coord(0, 0), Coord(1, 0), Coord(2, 0), Coord(1, 1))
+            "DESTROYER_3" -> listOf(Coord(0, 0), Coord(1, 0), Coord(2, 0))
+            "FRIGATE_2" -> listOf(Coord(0, 0), Coord(1, 0))
+            else -> listOf(Coord(0, 0))
+        }
+        cachedOffsets = Array(4) { rot ->
+            var pts = base
+            repeat(rot) {
+                pts = pts.map { c -> Coord(-c.y, c.x) }
+            }
+            val minX = pts.minOf { it.x }
+            val minY = pts.minOf { it.y }
+            pts.map { Coord(it.x - minX, it.y - minY) }
+                .sortedWith(compareBy<Coord> { it.y }.thenBy { it.x })
+        }
+        cachedWidths = IntArray(4) { rot ->
+            (cachedOffsets[rot].maxOfOrNull { it.x } ?: 0) + 1
+        }
+        cachedHeights = IntArray(4) { rot ->
+            (cachedOffsets[rot].maxOfOrNull { it.y } ?: 0) + 1
+        }
     }
 
     fun offsetsForRotation(rotation: Int): List<Coord> {
         val steps = ((rotation % 4) + 4) % 4
-        var pts = baseOffsets()
-        repeat(steps) {
-            pts = pts.map { c -> Coord(-c.y, c.x) }
-        }
-        val minX = pts.minOf { it.x }
-        val minY = pts.minOf { it.y }
-        return pts
-            .map { Coord(it.x - minX, it.y - minY) }
-            .sortedWith(compareBy<Coord> { it.y }.thenBy { it.x })
+        return cachedOffsets[steps]
     }
 
-    fun spanWidth(rotation: Int): Int =
-        (offsetsForRotation(rotation).maxOfOrNull { it.x } ?: 0) + 1
+    fun spanWidth(rotation: Int): Int {
+        val steps = ((rotation % 4) + 4) % 4
+        return cachedWidths[steps]
+    }
 
-    fun spanHeight(rotation: Int): Int =
-        (offsetsForRotation(rotation).maxOfOrNull { it.y } ?: 0) + 1
+    fun spanHeight(rotation: Int): Int {
+        val steps = ((rotation % 4) + 4) % 4
+        return cachedHeights[steps]
+    }
 }
 
 data class FleetTemplateItem(
@@ -81,7 +127,7 @@ data class FleetTemplateItem(
     val kind: ShipKind
 )
 
-fun defaultFleetTemplates(): List<FleetTemplateItem> = listOf(
+private val DEFAULT_FLEET_TEMPLATES: List<FleetTemplateItem> = listOf(
     FleetTemplateItem("t1", ShipKind.CRUISER_T),
     FleetTemplateItem("d1", ShipKind.DESTROYER_3),
     FleetTemplateItem("d2", ShipKind.DESTROYER_3),
@@ -94,6 +140,8 @@ fun defaultFleetTemplates(): List<FleetTemplateItem> = listOf(
     FleetTemplateItem("s4", ShipKind.SUBMARINE_1)
 )
 
+fun defaultFleetTemplates(): List<FleetTemplateItem> = DEFAULT_FLEET_TEMPLATES
+
 @Serializable
 data class PlacedShip(
     val id: String,
@@ -102,11 +150,14 @@ data class PlacedShip(
     val anchorY: Int,
     val rotation: Int = 0
 ) {
-    fun cells(): List<Coord> = kind.offsetsForRotation(rotation).map { offset ->
+    @Transient
+    private val cachedCells: List<Coord> = kind.offsetsForRotation(rotation).map { offset ->
         Coord(anchorX + offset.x, anchorY + offset.y)
     }
 
-    fun isInBounds(): Boolean = cells().all { it.inBounds() }
+    fun cells(): List<Coord> = cachedCells
+
+    fun isInBounds(): Boolean = cachedCells.all { it.inBounds() }
 }
 
 @Serializable

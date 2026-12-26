@@ -1,6 +1,3 @@
-import java.io.FileInputStream
-import java.util.Properties
-
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
     id("com.android.kotlin.multiplatform.library")
@@ -22,8 +19,7 @@ kotlin {
         minSdk = 24
     }
 
-listOf(
-        iosX64(),
+    listOf(
         iosArm64(),
         iosSimulatorArm64()
     ).forEach { iosTarget ->
@@ -39,12 +35,12 @@ listOf(
             api(compose.foundation)
             api(compose.material3)
             api(compose.ui)
-            api(compose.components.resources)
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
         }
         androidMain.dependencies {
             api("androidx.activity:activity-compose:1.13.0")
+            api("androidx.compose.ui:ui-tooling-preview:1.13.0")
             api("androidx.credentials:credentials:1.6.0")
             api("androidx.credentials:credentials-play-services-auth:1.6.0")
             api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

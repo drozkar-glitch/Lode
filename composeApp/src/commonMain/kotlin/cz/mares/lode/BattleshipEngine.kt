@@ -5,11 +5,34 @@ import kotlin.random.Random
 
 object BattleshipEngine {
 
-    fun emptyMarks(): List<CellMark> = List(GRID_SIZE * GRID_SIZE) { CellMark.EMPTY }
+    private val EMPTY_MARKS: List<CellMark> = List(GRID_SIZE * GRID_SIZE) { CellMark.EMPTY }
+
+    fun emptyMarks(): List<CellMark> = EMPTY_MARKS
 
     fun markAt(marks: List<CellMark>, x: Int, y: Int): CellMark {
         if (x !in 0 until GRID_SIZE || y !in 0 until GRID_SIZE) return CellMark.EMPTY
         return marks.getOrElse(y * GRID_SIZE + x) { CellMark.EMPTY }
+    }
+
+    fun findLastChangedShotCoord(oldMarks: List<CellMark>, newMarks: List<CellMark>): Coord? {
+        val count = minOf(oldMarks.size, newMarks.size, GRID_SIZE * GRID_SIZE)
+        var fallbackSunk: Coord? = null
+        for (i in 0 until count) {
+            val prev = oldMarks[i]
+            val curr = newMarks[i]
+            if (prev != curr) {
+                if (curr == CellMark.MISS || curr == CellMark.HIT) {
+                    return Coord(i % GRID_SIZE, i / GRID_SIZE)
+                }
+                if (curr == CellMark.SUNK && prev == CellMark.EMPTY) {
+                    return Coord(i % GRID_SIZE, i / GRID_SIZE)
+                }
+                if (curr == CellMark.SUNK && fallbackSunk == null) {
+                    fallbackSunk = Coord(i % GRID_SIZE, i / GRID_SIZE)
+                }
+            }
+        }
+        return fallbackSunk
     }
 
     fun canPlaceShip(
@@ -18,8 +41,8 @@ object BattleshipEngine {
     ): Boolean {
         val candidateCells = candidate.cells()
         if (candidateCells.any { !it.inBounds() }) return false
-        val others = existingShips.filter { it.id != candidate.id }
-        for (other in others) {
+        for (other in existingShips) {
+            if (other.id == candidate.id) continue
             val otherCells = other.cells()
             for (c1 in candidateCells) {
                 for (c2 in otherCells) {
@@ -31,6 +54,7 @@ object BattleshipEngine {
     }
 
     fun findConflictingShipIds(ships: List<PlacedShip>): Set<String> {
+        if (ships.isEmpty()) return emptySet()
         val bad = mutableSetOf<String>()
         for (i in ships.indices) {
             val s1 = ships[i]
@@ -79,7 +103,7 @@ object BattleshipEngine {
             var allPlaced = true
             for (item in templates) {
                 val candidates = mutableListOf<PlacedShip>()
-                val rots = if (item.kind.rotatable) listOf(0, 1, 2, 3) else listOf(0)
+                val rots = distinctRotationsForKind(item.kind)
                 for (rot in rots) {
                     val maxX = GRID_SIZE - item.kind.spanWidth(rot)
                     val maxY = GRID_SIZE - item.kind.spanHeight(rot)
@@ -149,7 +173,6 @@ object BattleshipEngine {
         val multiShips = fleet.filter { it.kind.cellCount >= 2 }
         val subs = fleet.filter { it.kind == ShipKind.SUBMARINE_1 }
 
-        // Rozptyl jednomistnych ponorek po ruznych castech papiru
         if (subs.size >= 2) {
             var minSubDist = 99
             var sumSubDist = 0
@@ -165,7 +188,6 @@ object BattleshipEngine {
             score += minSubDist * 10 + sumSubDist * 2
         }
 
-        // Rovnovaha vodorovnych a svislych lodi
         val lineShips = fleet.filter {
             it.kind == ShipKind.DESTROYER_3 || it.kind == ShipKind.FRIGATE_2
         }
@@ -176,7 +198,6 @@ object BattleshipEngine {
         }
 
         if (admiralLevel) {
-            // Vyuziti sten papiru (potopena lod u kraje odhali mene okolnich poli)
             val borderMultiCount = multiShips.count { ship ->
                 ship.cells().any { c ->
                     c.x == 0 || c.x == GRID_SIZE - 1 || c.y == 0 || c.y == GRID_SIZE - 1
@@ -190,14 +211,12 @@ object BattleshipEngine {
                 else -> -20
             }
 
-            // Ochrana 4mistneho krizniku T pred prvnimi ranami do uplneho stredu
             val cruiserT = fleet.firstOrNull { it.kind == ShipKind.CRUISER_T }
             if (cruiserT != null) {
                 val centerCells = cruiserT.cells().count { it.x in 3..6 && it.y in 3..6 }
                 if (centerCells <= 1) score += 38 else if (centerCells >= 3) score -= 24
             }
 
-            // Odstup ponorek od velkych lodi (mimo tesnou hranici vysrafovani)
             val multiCells = multiShips.flatMap { it.cells() }
             for (sub in subs) {
                 val sc = sub.cells().first()
@@ -258,7 +277,7 @@ object BattleshipEngine {
             }
         }
 
-        val allFleetSunk = targetFleet.all { ship ->
+        val allFleetSunk = targetFleet.isNotEmpty() && targetFleet.all { ship ->
             ship.cells().all { c -> next[c.y * GRID_SIZE + c.x] == CellMark.SUNK }
         }
 
@@ -275,8 +294,8 @@ object BattleshipEngine {
         playerFleetForCountOnly: List<PlacedShip>,
         random: Random = Random.Default
     ): Coord {
-        val emptyCells = mutableListOf<Coord>()
-        val activeHits = mutableListOf<Coord>()
+        val emptyCells = ArrayList<Coord>(GRID_SIZE * GRID_SIZE)
+        val activeHits = ArrayList<Coord>(8)
         for (y in 0 until GRID_SIZE) {
             for (x in 0 until GRID_SIZE) {
                 when (markAt(marksOnPlayer, x, y)) {
@@ -354,10 +373,14 @@ object BattleshipEngine {
     }
 
     private fun distinctRotationsForKind(kind: ShipKind): List<Int> = when (kind) {
-        ShipKind.CRUISER_T -> listOf(0, 1, 2, 3)
-        ShipKind.DESTROYER_3, ShipKind.FRIGATE_2 -> listOf(0, 1)
-        ShipKind.SUBMARINE_1 -> listOf(0)
+        ShipKind.CRUISER_T -> ROTATIONS_4
+        ShipKind.DESTROYER_3, ShipKind.FRIGATE_2 -> ROTATIONS_2
+        ShipKind.SUBMARINE_1 -> ROTATIONS_1
     }
+
+    private val ROTATIONS_4 = listOf(0, 1, 2, 3)
+    private val ROTATIONS_2 = listOf(0, 1)
+    private val ROTATIONS_1 = listOf(0)
 
     private fun scoreTargetFinishCells(
         marks: List<CellMark>,
@@ -368,43 +391,83 @@ object BattleshipEngine {
         val cluster = primaryHitCluster(activeHits)
         if (cluster.isEmpty()) return scores
 
-        val allHitsSet = activeHits.toSet()
-        val adjacentTargetSet = cluster
-            .flatMap { it.neighbors4() }
-            .filter { markAt(marks, it.x, it.y) == CellMark.EMPTY }
-            .toSet()
-        if (adjacentTargetSet.isEmpty()) return scores
+        val adjacentMask = BooleanArray(GRID_SIZE * GRID_SIZE)
+        var hasAdjacent = false
+        for (h in cluster) {
+            for (n in h.neighbors4()) {
+                if (markAt(marks, n.x, n.y) == CellMark.EMPTY) {
+                    adjacentMask[n.y * GRID_SIZE + n.x] = true
+                    hasAdjacent = true
+                }
+            }
+        }
+        if (!hasAdjacent) return scores
 
         for (kind in ShipKind.entries) {
             if (kind.cellCount < 2) continue
             val count = remainingKinds.count { it == kind }
             if (count <= 0) continue
 
+            val weight = count.toLong() * 100L
             for (rot in distinctRotationsForKind(kind)) {
+                val offsets = kind.offsetsForRotation(rot)
                 val maxX = GRID_SIZE - kind.spanWidth(rot)
                 val maxY = GRID_SIZE - kind.spanHeight(rot)
                 for (ay in 0..maxY) {
                     for (ax in 0..maxX) {
-                        val cells = PlacedShip("tgt", kind, ax, ay, rot).cells()
-                        if (cells.any { c ->
-                                val m = markAt(marks, c.x, c.y)
-                                m == CellMark.MISS || m == CellMark.SUNK || m == CellMark.HALO
+                        var blocked = false
+                        for (off in offsets) {
+                            val m = markAt(marks, ax + off.x, ay + off.y)
+                            if (m == CellMark.MISS || m == CellMark.SUNK || m == CellMark.HALO) {
+                                blocked = true
+                                break
                             }
-                        ) {
-                            continue
                         }
-                        val cellSet = cells.toSet()
-                        if (!cluster.all { it in cellSet }) continue
+                        if (blocked) continue
 
-                        val touchesOtherHit = allHitsSet.any { h ->
-                            h !in cellSet && cells.any { c -> c.touchesOrEquals(h) }
+                        var coversCluster = true
+                        for (ch in cluster) {
+                            var inShip = false
+                            for (off in offsets) {
+                                if (ax + off.x == ch.x && ay + off.y == ch.y) {
+                                    inShip = true
+                                    break
+                                }
+                            }
+                            if (!inShip) {
+                                coversCluster = false
+                                break
+                            }
                         }
-                        if (touchesOtherHit) continue
+                        if (!coversCluster) continue
 
-                        val weight = count.toLong() * 100L
-                        for (c in cells) {
-                            if (c in adjacentTargetSet) {
-                                scores[c.y * GRID_SIZE + c.x] += weight
+                        var touchesForeignHit = false
+                        for (ah in activeHits) {
+                            var inShip = false
+                            for (off in offsets) {
+                                if (ax + off.x == ah.x && ay + off.y == ah.y) {
+                                    inShip = true
+                                    break
+                                }
+                            }
+                            if (!inShip) {
+                                for (off in offsets) {
+                                    if (abs((ax + off.x) - ah.x) <= 1 && abs((ay + off.y) - ah.y) <= 1) {
+                                        touchesForeignHit = true
+                                        break
+                                    }
+                                }
+                            }
+                            if (touchesForeignHit) break
+                        }
+                        if (touchesForeignHit) continue
+
+                        for (off in offsets) {
+                            val cx = ax + off.x
+                            val cy = ay + off.y
+                            val idx = cy * GRID_SIZE + cx
+                            if (adjacentMask[idx]) {
+                                scores[idx] += weight
                             }
                         }
                     }
@@ -415,18 +478,19 @@ object BattleshipEngine {
     }
 
     private fun detectLockedParity(marks: List<CellMark>): Int? {
-        var evenMiss = 0
-        var oddMiss = 0
+        var evenShots = 0
+        var oddShots = 0
         for (y in 0 until GRID_SIZE) {
             for (x in 0 until GRID_SIZE) {
-                if (markAt(marks, x, y) == CellMark.MISS) {
-                    if ((x + y) % 2 == 0) evenMiss++ else oddMiss++
+                val m = markAt(marks, x, y)
+                if (m == CellMark.MISS || m == CellMark.HIT || m == CellMark.SUNK) {
+                    if ((x + y) % 2 == 0) evenShots++ else oddShots++
                 }
             }
         }
         return when {
-            evenMiss > oddMiss -> 0
-            oddMiss > evenMiss -> 1
+            evenShots > oddShots -> 0
+            oddShots > evenShots -> 1
             else -> null
         }
     }
@@ -459,21 +523,27 @@ object BattleshipEngine {
             val parity = detectLockedParity(marks) ?: random.nextInt(2)
             val parityPool = emptyCells.filter { (it.x + it.y) % 2 == parity }
             val pool = parityPool.ifEmpty { emptyCells }
-            val scores = pool.associateWith { c ->
+            val scores = IntArray(GRID_SIZE * GRID_SIZE)
+            var maxS = 0
+            for (c in pool) {
                 val openN4 = c.neighbors4().count { markAt(marks, it.x, it.y) == CellMark.EMPTY }
-                10 + openN4 * 6
+                val s = 10 + openN4 * 6
+                scores[c.y * GRID_SIZE + c.x] = s
+                if (s > maxS) maxS = s
             }
-            val maxS = scores.values.maxOrNull() ?: 10
             val threshold = (maxS * 85) / 100
-            val candidates = pool.filter { (scores[it] ?: 0) >= threshold }
+            val candidates = pool.filter { scores[it.y * GRID_SIZE + it.x] >= threshold }
             return candidates[random.nextInt(candidates.size)]
         }
 
-        val subScores = emptyCells.associateWith { c ->
-            10 + c.neighbors8().count { markAt(marks, it.x, it.y) == CellMark.EMPTY } * 4
+        val subScores = IntArray(GRID_SIZE * GRID_SIZE)
+        var maxSub = 0
+        for (c in emptyCells) {
+            val s = 10 + c.neighbors8().count { markAt(marks, it.x, it.y) == CellMark.EMPTY } * 4
+            subScores[c.y * GRID_SIZE + c.x] = s
+            if (s > maxSub) maxSub = s
         }
-        val maxSub = subScores.values.maxOrNull() ?: 10
-        val bestSubs = emptyCells.filter { (subScores[it] ?: 0) >= (maxSub * 85) / 100 }
+        val bestSubs = emptyCells.filter { subScores[it.y * GRID_SIZE + it.x] >= (maxSub * 85) / 100 }
         return bestSubs[random.nextInt(bestSubs.size)]
     }
 
@@ -484,7 +554,6 @@ object BattleshipEngine {
         remainingKinds: List<ShipKind>,
         random: Random
     ): Coord {
-        // 1. Rezim dorazeni zasazene lodi (vcetne vsech rotaci T-krizniku)
         if (activeHits.isNotEmpty()) {
             val finishScores = scoreTargetFinishCells(marks, activeHits, remainingKinds)
             val maxFinish = emptyCells.maxOf { finishScores[it.y * GRID_SIZE + it.x] }
@@ -506,7 +575,6 @@ object BattleshipEngine {
 
         val hasMultiShips = remainingKinds.any { it.cellCount >= 2 }
 
-        // 2. Koncovka jednomistnych ponorek (kdyz uz jsou vsechny vetsi lode potopene)
         if (!hasMultiShips) {
             val subScores = LongArray(GRID_SIZE * GRID_SIZE)
             for (c in emptyCells) {
@@ -526,7 +594,6 @@ object BattleshipEngine {
             return elite[random.nextInt(elite.size)]
         }
 
-        // 3. Plna vazena pravdepodobnostni mapa + kompenzace okrajovych pasti + sachovnice
         val rawWeights = LongArray(GRID_SIZE * GRID_SIZE)
         for (kind in ShipKind.entries) {
             val count = remainingKinds.count { it == kind }
@@ -541,22 +608,22 @@ object BattleshipEngine {
             val placementWeight = count.toLong() * perCopyWeight
 
             for (rot in distinctRotationsForKind(kind)) {
+                val offsets = kind.offsetsForRotation(rot)
                 val maxX = GRID_SIZE - kind.spanWidth(rot)
                 val maxY = GRID_SIZE - kind.spanHeight(rot)
                 for (ay in 0..maxY) {
                     for (ax in 0..maxX) {
-                        val cells = PlacedShip("sim", kind, ax, ay, rot).cells()
                         var valid = true
-                        for (c in cells) {
-                            if (markAt(marks, c.x, c.y) != CellMark.EMPTY) {
+                        for (off in offsets) {
+                            if (markAt(marks, ax + off.x, ay + off.y) != CellMark.EMPTY) {
                                 valid = false
                                 break
                             }
                         }
                         if (!valid) continue
 
-                        for (c in cells) {
-                            rawWeights[c.y * GRID_SIZE + c.x] += placementWeight
+                        for (off in offsets) {
+                            rawWeights[(ay + off.y) * GRID_SIZE + (ax + off.x)] += placementWeight
                         }
                     }
                 }

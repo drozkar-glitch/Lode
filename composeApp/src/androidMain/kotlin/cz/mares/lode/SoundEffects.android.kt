@@ -14,12 +14,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 @Composable
 actual fun rememberFeedbackController(bridge: PlatformBridge): FeedbackController {
-    val appContext = LocalContext.current.applicationContext
+    if (LocalInspectionMode.current) {
+        return remember { PreviewFeedbackController() }
+    }
+    val ctx = LocalContext.current
+    val appContext = ctx.applicationContext ?: ctx
     val controller = remember(appContext, bridge) {
         AndroidFeedbackController(appContext, bridge)
     }
@@ -29,6 +40,19 @@ actual fun rememberFeedbackController(bridge: PlatformBridge): FeedbackControlle
         }
     }
     return controller
+}
+
+private class PreviewFeedbackController : FeedbackController {
+    override var soundEnabled: Boolean by mutableStateOf(true)
+    override fun toggleSound() { soundEnabled = !soundEnabled }
+    override fun onWaterSplash() {}
+    override fun onExplosionHit() {}
+    override fun onShipSunk() {}
+    override fun onDiceRoll() {}
+    override fun onTap() {}
+    override fun onInvalid() {}
+    override fun onVictory() {}
+    override fun onDefeat() {}
 }
 
 private class AndroidFeedbackController(
@@ -41,8 +65,9 @@ private class AndroidFeedbackController(
     )
         private set
 
-    private val soundPool: SoundPool
-    private val soundIds = mutableMapOf<SoundEffectKind, Int>()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val soundPool: SoundPool?
+    private val soundIds = ConcurrentHashMap<SoundEffectKind, Int>()
     private val loadedSampleIds = mutableSetOf<Int>()
 
     private val vibrator: Vibrator? by lazy {
@@ -60,17 +85,21 @@ private class AndroidFeedbackController(
     }
 
     init {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_GAME)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
+        soundPool = try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
 
-        soundPool = SoundPool.Builder()
-            .setMaxStreams(6)
-            .setAudioAttributes(attrs)
-            .build()
+            SoundPool.Builder()
+                .setMaxStreams(6)
+                .setAudioAttributes(attrs)
+                .build()
+        } catch (_: Throwable) {
+            null
+        }
 
-        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
+        soundPool?.setOnLoadCompleteListener { _, sampleId, status ->
             if (status == 0) {
                 synchronized(loadedSampleIds) {
                     loadedSampleIds.add(sampleId)
@@ -78,17 +107,22 @@ private class AndroidFeedbackController(
             }
         }
 
-        try {
-            for (kind in SoundEffectKind.entries) {
-                val wavBytes = NavalAudioSynthesizer.buildWav(kind)
-                val cacheFile = File(context.cacheDir, "lode_sfx_${kind.name.lowercase()}_v1.wav")
-                if (!cacheFile.exists() || cacheFile.length() != wavBytes.size.toLong()) {
-                    FileOutputStream(cacheFile).use { it.write(wavBytes) }
+        val pool = soundPool
+        if (pool != null) {
+            ioScope.launch {
+                for (kind in SoundEffectKind.entries) {
+                    try {
+                        val cacheFile = File(context.cacheDir, "lode_sfx_${kind.name.lowercase()}_v2.wav")
+                        if (!cacheFile.exists() || cacheFile.length() <= 44L) {
+                            val wavBytes = NavalAudioSynthesizer.buildWav(kind)
+                            FileOutputStream(cacheFile).use { it.write(wavBytes) }
+                        }
+                        val id = pool.load(cacheFile.absolutePath, 1)
+                        soundIds[kind] = id
+                    } catch (_: Throwable) {
+                    }
                 }
-                val id = soundPool.load(cacheFile.absolutePath, 1)
-                soundIds[kind] = id
             }
-        } catch (_: Throwable) {
         }
     }
 
@@ -99,11 +133,12 @@ private class AndroidFeedbackController(
 
     private fun play(kind: SoundEffectKind, volume: Float = 0.9f, rate: Float = 1.0f) {
         if (!soundEnabled) return
+        val pool = soundPool ?: return
         val id = soundIds[kind] ?: return
         val ready = synchronized(loadedSampleIds) { id in loadedSampleIds }
         if (!ready) return
         try {
-            soundPool.play(id, volume, volume, 1, 0, rate)
+            pool.play(id, volume, volume, 1, 0, rate)
         } catch (_: Throwable) {
         }
     }
@@ -198,8 +233,9 @@ private class AndroidFeedbackController(
     }
 
     fun release() {
+        ioScope.cancel()
         try {
-            soundPool.release()
+            soundPool?.release()
         } catch (_: Throwable) {
         }
     }

@@ -12,6 +12,11 @@ import kotlin.random.Random
 private const val FIREBASE_BASE_URL =
     "https://mares-games-default-rtdb.europe-west1.firebasedatabase.app/lode_pm"
 
+private val BLOCKED_NICK_ROOTS = listOf(
+    "admin", "moderator", "system", "support",
+    "kurv", "kokot", "pica", "pico", "curak", "hovn", "fuck", "shit", "nazi", "hitler"
+)
+
 @Serializable
 data class PlayerAccount(
     val nick: String = "",
@@ -28,6 +33,11 @@ data class LeaderboardEntry(
     val losses: Int = 0,
     val bestShots: Int = 999,
     val updatedAt: Long = 0L
+)
+
+data class LeaderboardFetchResult(
+    val entries: List<LeaderboardEntry>,
+    val isOffline: Boolean
 )
 
 @Serializable
@@ -60,11 +70,84 @@ class FirebaseService(private val bridge: PlatformBridge) {
         encodeDefaults = true
     }
 
+    private val allCategories = listOf("novacek", "lovec", "admiral", "online")
+
     fun normalizeUserKey(nick: String): String =
         nick.trim().lowercase().replace(Regex("[^a-z0-9_\\-]"), "_")
 
+    fun validateNickname(rawInput: String): String? {
+        val clean = rawInput.trim()
+        if (clean.length < 3) {
+            return "Přezdívka musí mít alespoň 3 znaky."
+        }
+        if (clean.length > 18) {
+            return "Přezdívka může mít maximálně 18 znaků."
+        }
+        if (clean.any { it.isISOControl() }) {
+            return "Přezdívka obsahuje nepovolené řídicí znaky."
+        }
+        val alnumCount = clean.count { it.isLetterOrDigit() }
+        if (alnumCount < 2) {
+            return "Přezdívka musí obsahovat alespoň 2 písmena nebo číslice."
+        }
+        val lowerAscii = clean.lowercase()
+            .replace('á', 'a').replace('č', 'c').replace('ď', 'd')
+            .replace('é', 'e').replace('ě', 'e').replace('í', 'i')
+            .replace('ň', 'n').replace('ó', 'o').replace('ř', 'r')
+            .replace('š', 's').replace('ť', 't').replace('ú', 'u')
+            .replace('ů', 'u').replace('ý', 'y').replace('ž', 'z')
+        if (BLOCKED_NICK_ROOTS.any { lowerAscii.contains(it) }) {
+            return "Zvol prosím slušnou herní přezdívku (bez nevhodných či systémových slov)."
+        }
+        return null
+    }
+
     fun savedNick(): String? = bridge.loadPref("account_nick")?.takeIf { it.isNotBlank() }
     fun savedHash(): String? = bridge.loadPref("account_hash")?.takeIf { it.isNotBlank() }
+
+    fun loadThemeMode(): ThemeMode = ThemeMode.fromKey(bridge.loadPref("theme_mode"))
+
+    fun saveThemeMode(mode: ThemeMode) {
+        bridge.savePref("theme_mode", mode.key)
+    }
+
+    fun loadLocalStats(category: String): LocalCategoryStats {
+        val raw = bridge.loadPref("local_stats_$category") ?: return LocalCategoryStats()
+        return try {
+            json.decodeFromString<LocalCategoryStats>(raw)
+        } catch (_: Throwable) {
+            LocalCategoryStats()
+        }
+    }
+
+    private fun saveLocalStats(category: String, stats: LocalCategoryStats) {
+        try {
+            bridge.savePref("local_stats_$category", json.encodeToString(stats))
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun loadTotalLocalSummary(): Pair<Int, Int?> {
+        var totalWins = 0
+        var bestOverall = 999
+        for (cat in allCategories) {
+            val st = loadLocalStats(cat)
+            totalWins += st.wins
+            if (st.bestShots in 1 until bestOverall) {
+                bestOverall = st.bestShots
+            }
+        }
+        return totalWins to (bestOverall.takeIf { it in 1..100 })
+    }
+
+    fun isTableResultRecorded(tableId: String): Boolean =
+        tableId.isNotBlank() && bridge.loadPref("recorded_tbl_$tableId") == "1"
+
+    fun markTableResultRecorded(tableId: String) {
+        if (tableId.isNotBlank()) {
+            bridge.savePref("recorded_tbl_$tableId", "1")
+        }
+    }
 
     fun logoutLocal() {
         bridge.removePref("account_nick")
@@ -78,9 +161,16 @@ class FirebaseService(private val bridge: PlatformBridge) {
     ): Result<PlayerAccount> {
         val cleanNick = nickInput.trim()
         val key = normalizeUserKey(cleanNick)
-        if (cleanNick.length < 3 || key.length < 3) {
+
+        if (createNew) {
+            val nickError = validateNickname(cleanNick)
+            if (nickError != null) {
+                return Result.failure(IllegalArgumentException(nickError))
+            }
+        } else if (cleanNick.length < 3 || key.length < 3) {
             return Result.failure(IllegalArgumentException("Přezdívka musí mít alespoň 3 znaky."))
         }
+
         if (secretInput.trim().length < 4) {
             return Result.failure(IllegalArgumentException("Heslo nebo PIN musí mít alespoň 4 znaky."))
         }
@@ -91,7 +181,7 @@ class FirebaseService(private val bridge: PlatformBridge) {
 
         if (existingRaw == null) {
             return Result.failure(
-                IllegalStateException("Nelze se spojit se serverem nebo větev lode_pm ještě není povolená ve Firebase pravidlech.")
+                IllegalStateException("Nelze se spojit se serverem. Zkontroluj připojení k internetu — offline proti botovi můžeš hrát ihned bez přihlášení.")
             )
         }
 
@@ -106,7 +196,7 @@ class FirebaseService(private val bridge: PlatformBridge) {
                 createdAt = bridge.currentTimeMillis()
             )
             val saved = bridge.httpPut(url, json.encodeToString(account))
-                ?: return Result.failure(IllegalStateException("Zápis účtu do Firebase se nezdařil."))
+                ?: return Result.failure(IllegalStateException("Zápis účtu na server se nezdařil."))
             if (saved.isBlank()) {
                 return Result.failure(IllegalStateException("Prázdná odpověď serveru."))
             }
@@ -137,21 +227,35 @@ class FirebaseService(private val bridge: PlatformBridge) {
         val key = normalizeUserKey(nick)
         val accountUrl = "$FIREBASE_BASE_URL/accounts/$key.json"
 
-        // Dvoukrokove smazani uctu pres confirmDelete
+        // 1. Uklid otevrenych nebo rozehranych online stolu hrace (GDPR pravo na vymaz)
+        try {
+            val myTables = fetchOpenAndMyTables().filter { it.hostKey == key || it.guestKey == key }
+            for (tbl in myTables) {
+                if (tbl.hostKey == key && (tbl.status == "waiting" || tbl.status == "finished")) {
+                    removeTable(tbl.id)
+                } else if (tbl.status == "dice" || tbl.status == "battle") {
+                    forfeitOrCloseTable(tbl, isHost = (tbl.hostKey == key))
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        // 2. Dvoukrokove smazani uctu pres confirmDelete
         val confirmBody = buildJsonObject {
             put("confirmDelete", true)
             put("passwordHash", hash)
         }.toString()
 
         bridge.httpPatch(accountUrl, confirmBody)
-            ?: return Result.failure(IllegalStateException("Potvrzení smazání účtu selhalo."))
+            ?: return Result.failure(IllegalStateException("Potvrzení smazání účtu selhalo (zkontroluj internet)."))
 
         val deleted = bridge.httpDelete(accountUrl)
         if (!deleted) {
             return Result.failure(IllegalStateException("Smazání účtu na serveru selhalo."))
         }
 
-        listOf("novacek", "lovec", "admiral", "online").forEach { cat ->
+        // 3. Smazani vsech zaznamu hrace z online zebricku
+        allCategories.forEach { cat ->
             bridge.httpDelete("$FIREBASE_BASE_URL/leaderboards/$cat/$key.json")
         }
 
@@ -164,43 +268,64 @@ class FirebaseService(private val bridge: PlatformBridge) {
         won: Boolean,
         shotsFiredByPlayer: Int
     ) {
+        // 1. Vzdy nejprve ulozit lokalne do zarizeni (funguje 100% offline i bez uctu)
+        val localCur = loadLocalStats(category)
+        val localBest = if (won && shotsFiredByPlayer in 1 until localCur.bestShots) {
+            shotsFiredByPlayer
+        } else {
+            localCur.bestShots
+        }
+        val updatedLocal = localCur.copy(
+            wins = localCur.wins + if (won) 1 else 0,
+            losses = localCur.losses + if (won) 0 else 1,
+            bestShots = localBest
+        )
+        saveLocalStats(category, updatedLocal)
+
+        // 2. Pokud je hrac prihlasen, tise synchronizovat do Firebase na pozadi
         val nick = savedNick() ?: return
         val key = normalizeUserKey(nick)
         if (key.isBlank()) return
-        val url = "$FIREBASE_BASE_URL/leaderboards/$category/$key.json"
-        val currentRaw = bridge.httpGet(url)
-        val current = if (currentRaw != null && currentRaw.trim() != "null" && currentRaw.isNotBlank()) {
-            try {
-                json.decodeFromString<LeaderboardEntry>(currentRaw)
-            } catch (_: Throwable) {
+        try {
+            val url = "$FIREBASE_BASE_URL/leaderboards/$category/$key.json"
+            val currentRaw = bridge.httpGet(url) ?: return
+            val current = if (currentRaw.trim() != "null" && currentRaw.isNotBlank()) {
+                try {
+                    json.decodeFromString<LeaderboardEntry>(currentRaw)
+                } catch (_: Throwable) {
+                    LeaderboardEntry(nick = nick, category = category)
+                }
+            } else {
                 LeaderboardEntry(nick = nick, category = category)
             }
-        } else {
-            LeaderboardEntry(nick = nick, category = category)
-        }
 
-        val nextBest = if (won && shotsFiredByPlayer in 1 until current.bestShots) {
-            shotsFiredByPlayer
-        } else {
-            current.bestShots
-        }
+            val candidateBest = minOf(
+                if (won && shotsFiredByPlayer >= 1) shotsFiredByPlayer else 999,
+                current.bestShots
+            )
 
-        val updated = current.copy(
-            nick = nick,
-            category = category,
-            wins = current.wins + if (won) 1 else 0,
-            losses = current.losses + if (won) 0 else 1,
-            bestShots = nextBest,
-            updatedAt = bridge.currentTimeMillis()
-        )
-        bridge.httpPut(url, json.encodeToString(updated))
+            val updated = current.copy(
+                nick = nick,
+                category = category,
+                wins = current.wins + if (won) 1 else 0,
+                losses = current.losses + if (won) 0 else 1,
+                bestShots = candidateBest,
+                updatedAt = bridge.currentTimeMillis()
+            )
+            bridge.httpPut(url, json.encodeToString(updated))
+        } catch (_: Throwable) {
+        }
     }
 
-    suspend fun fetchLeaderboard(category: String): List<LeaderboardEntry> {
-        val raw = bridge.httpGet("$FIREBASE_BASE_URL/leaderboards/$category.json") ?: return emptyList()
-        if (raw.trim() == "null" || raw.isBlank()) return emptyList()
+    suspend fun fetchLeaderboardWithStatus(category: String): LeaderboardFetchResult {
+        val raw = bridge.httpGet("$FIREBASE_BASE_URL/leaderboards/$category.json")
+            ?: return LeaderboardFetchResult(entries = emptyList(), isOffline = true)
+        if (raw.trim() == "null" || raw.isBlank()) {
+            return LeaderboardFetchResult(entries = emptyList(), isOffline = false)
+        }
         return try {
-            val obj = json.parseToJsonElement(raw) as? JsonObject ?: return emptyList()
+            val obj = json.parseToJsonElement(raw) as? JsonObject
+                ?: return LeaderboardFetchResult(entries = emptyList(), isOffline = false)
             val list = mutableListOf<LeaderboardEntry>()
             for ((_, elem) in obj) {
                 try {
@@ -208,13 +333,14 @@ class FirebaseService(private val bridge: PlatformBridge) {
                 } catch (_: Throwable) {
                 }
             }
-            list.sortedWith(
+            val top50 = list.sortedWith(
                 compareByDescending<LeaderboardEntry> { it.wins }
                     .thenBy { it.losses }
                     .thenBy { it.bestShots }
-            )
+            ).take(50)
+            LeaderboardFetchResult(entries = top50, isOffline = false)
         } catch (_: Throwable) {
-            emptyList()
+            LeaderboardFetchResult(entries = emptyList(), isOffline = false)
         }
     }
 
@@ -231,7 +357,7 @@ class FirebaseService(private val bridge: PlatformBridge) {
                     val t = json.decodeFromJsonElement<OnlineTable>(elem)
                     val fresh = (now - t.updatedAt) < 3_600_000L
                     val isMine = myKey.isNotBlank() && (t.hostKey == myKey || t.guestKey == myKey)
-                    if (fresh && (t.status == "waiting" || isMine)) {
+                    if (fresh && (t.status == "waiting" || (isMine && t.status != "finished"))) {
                         list.add(t)
                     }
                 } catch (_: Throwable) {
@@ -261,7 +387,7 @@ class FirebaseService(private val bridge: PlatformBridge) {
             updatedAt = bridge.currentTimeMillis()
         )
         val saved = bridge.httpPut("$FIREBASE_BASE_URL/tables/$tableId.json", json.encodeToString(table))
-            ?: return Result.failure(IllegalStateException("Vytvoření stolu selhalo."))
+            ?: return Result.failure(IllegalStateException("Vytvoření stolu selhalo (zkontroluj internet)."))
         if (saved.isBlank()) return Result.failure(IllegalStateException("Prázdná odpověď serveru."))
         return Result.success(table)
     }
@@ -272,23 +398,36 @@ class FirebaseService(private val bridge: PlatformBridge) {
         val current = fetchTable(tableId)
             ?: return Result.failure(IllegalStateException("Stůl již neexistuje."))
         if (current.hostKey != key && current.guestKey.isNotBlank() && current.guestKey != key) {
-            return Result.failure(IllegalStateException("Stůl už obsadil jiný protihráč."))
+            return Result.failure(IllegalStateException("Stůl už mezitím obsadil jiný protihráč."))
         }
-        val updated = if (current.hostKey == key) {
-            current
-        } else {
+        if (current.hostKey == key) {
+            return Result.success(current)
+        }
+        val now = bridge.currentTimeMillis()
+        val encodedGuestFleet = BattleshipEngine.encodeFleet(guestFleet)
+        val joinEvent = "$nick se připojil! Hoďte kostkou o první výstřel."
+        val patchJson = buildJsonObject {
+            put("guestKey", key)
+            put("guestNick", nick)
+            put("guestFleet", encodedGuestFleet)
+            put("status", "dice")
+            put("lastEvent", joinEvent)
+            put("updatedAt", now)
+        }.toString()
+
+        bridge.httpPatch("$FIREBASE_BASE_URL/tables/$tableId.json", patchJson)
+            ?: return Result.failure(IllegalStateException("Připojení ke stolu selhalo."))
+
+        return Result.success(
             current.copy(
                 guestKey = key,
                 guestNick = nick,
-                guestFleet = BattleshipEngine.encodeFleet(guestFleet),
+                guestFleet = encodedGuestFleet,
                 status = "dice",
-                lastEvent = "$nick se připojil! Hoďte kostkou o první výstřel.",
-                updatedAt = bridge.currentTimeMillis()
+                lastEvent = joinEvent,
+                updatedAt = now
             )
-        }
-        bridge.httpPut("$FIREBASE_BASE_URL/tables/$tableId.json", json.encodeToString(updated))
-            ?: return Result.failure(IllegalStateException("Připojení ke stolu selhalo."))
-        return Result.success(updated)
+        )
     }
 
     suspend fun fetchTable(tableId: String): OnlineTable? {
@@ -302,48 +441,69 @@ class FirebaseService(private val bridge: PlatformBridge) {
     }
 
     suspend fun submitOnlineDiceRoll(tableId: String, isHost: Boolean, rolledValue: Int): OnlineTable? {
-        val current = fetchTable(tableId) ?: return null
-        if (current.status != "dice") return current
+        val url = "$FIREBASE_BASE_URL/tables/$tableId.json"
+        val now = bridge.currentTimeMillis()
 
-        var hDice = if (isHost) rolledValue else current.hostDice
-        var gDice = if (!isHost) rolledValue else current.guestDice
-        var round = current.diceRound
-        var nextStatus = "dice"
-        var turn = ""
-        var event = if (isHost) {
-            "${current.hostNick} hodil $rolledValue."
-        } else {
-            "${current.guestNick} hodil $rolledValue."
-        }
+        // 1. Atomicky PATCH pouze vlastni kostky (nikdy neprepise soucasny hod soupere!)
+        val myField = if (isHost) "hostDice" else "guestDice"
+        val partialPatch = buildJsonObject {
+            put(myField, rolledValue)
+            put("updatedAt", now)
+        }.toString()
+        bridge.httpPatch(url, partialPatch) ?: return null
+
+        // 2. Nacteme aktualni stav obou kostek po atomickem zapisu
+        val afterRoll = fetchTable(tableId) ?: return null
+        if (afterRoll.status != "dice") return afterRoll
+
+        val hDice = afterRoll.hostDice
+        val gDice = afterRoll.guestDice
 
         if (hDice > 0 && gDice > 0) {
-            if (hDice == gDice) {
-                event = "Shoda na kostkách ($hDice : $gDice)! Hází se znovu."
-                hDice = 0
-                gDice = 0
-                round += 1
-            } else if (hDice > gDice) {
-                nextStatus = "battle"
-                turn = "host"
-                event = "Kostky $hDice : $gDice — začíná ${current.hostNick}!"
+            return if (hDice == gDice) {
+                val tieEvent = "Shoda na kostkách ($hDice : $gDice)! Hází se znovu."
+                val nextRound = afterRoll.diceRound + 1
+                val tiePatch = buildJsonObject {
+                    put("hostDice", 0)
+                    put("guestDice", 0)
+                    put("diceRound", nextRound)
+                    put("lastEvent", tieEvent)
+                    put("updatedAt", bridge.currentTimeMillis())
+                }.toString()
+                bridge.httpPatch(url, tiePatch)
+                afterRoll.copy(
+                    hostDice = 0,
+                    guestDice = 0,
+                    diceRound = nextRound,
+                    lastEvent = tieEvent
+                )
             } else {
-                nextStatus = "battle"
-                turn = "guest"
-                event = "Kostky $hDice : $gDice — začíná ${current.guestNick}!"
+                val hostWins = hDice > gDice
+                val turn = if (hostWins) "host" else "guest"
+                val starter = if (hostWins) afterRoll.hostNick else afterRoll.guestNick
+                val winEvent = "Kostky $hDice : $gDice — začíná $starter!"
+                val resolvePatch = buildJsonObject {
+                    put("status", "battle")
+                    put("currentTurn", turn)
+                    put("lastEvent", winEvent)
+                    put("updatedAt", bridge.currentTimeMillis())
+                }.toString()
+                bridge.httpPatch(url, resolvePatch)
+                afterRoll.copy(
+                    status = "battle",
+                    currentTurn = turn,
+                    lastEvent = winEvent
+                )
             }
+        } else {
+            val rollerNick = if (isHost) afterRoll.hostNick else afterRoll.guestNick
+            val waitEvent = "$rollerNick hodil $rolledValue — čeká se na soupeře."
+            val eventPatch = buildJsonObject {
+                put("lastEvent", waitEvent)
+            }.toString()
+            bridge.httpPatch(url, eventPatch)
+            return afterRoll.copy(lastEvent = waitEvent)
         }
-
-        val updated = current.copy(
-            hostDice = hDice,
-            guestDice = gDice,
-            diceRound = round,
-            status = nextStatus,
-            currentTurn = turn,
-            lastEvent = event,
-            updatedAt = bridge.currentTimeMillis()
-        )
-        bridge.httpPut("$FIREBASE_BASE_URL/tables/$tableId.json", json.encodeToString(updated))
-        return updated
     }
 
     suspend fun fireOnlineShot(
@@ -360,6 +520,8 @@ class FirebaseService(private val bridge: PlatformBridge) {
         val targetFleet = BattleshipEngine.decodeFleet(
             if (isHost) current.guestFleet else current.hostFleet
         )
+        if (targetFleet.isEmpty()) return current
+
         val currentMarks = BattleshipEngine.decodeMarks(
             if (isHost) current.marksOnGuest else current.marksOnHost
         )
@@ -385,22 +547,65 @@ class FirebaseService(private val bridge: PlatformBridge) {
             ShotOutcome.ALREADY_SHOT -> current.lastEvent
         }
 
-        val updated = current.copy(
+        val now = bridge.currentTimeMillis()
+        val isWin = res.outcome == ShotOutcome.WIN
+        val winKey = if (isWin) (if (isHost) current.hostKey else current.guestKey) else ""
+        val winNick = if (isWin) shooterNick else ""
+        val marksField = if (isHost) "marksOnGuest" else "marksOnHost"
+
+        val patchBody = buildJsonObject {
+            put(marksField, encodedMarks)
+            put("currentTurn", if (isWin) "" else nextTurn)
+            put("status", if (isWin) "finished" else "battle")
+            put("winnerKey", winKey)
+            put("winnerNick", winNick)
+            put("lastEvent", eventMsg)
+            put("updatedAt", now)
+        }.toString()
+
+        bridge.httpPatch("$FIREBASE_BASE_URL/tables/$tableId.json", patchBody) ?: return null
+
+        return current.copy(
             marksOnGuest = if (isHost) encodedMarks else current.marksOnGuest,
             marksOnHost = if (!isHost) encodedMarks else current.marksOnHost,
-            currentTurn = if (res.outcome == ShotOutcome.WIN) "" else nextTurn,
-            status = if (res.outcome == ShotOutcome.WIN) "finished" else "battle",
-            winnerKey = if (res.outcome == ShotOutcome.WIN) (if (isHost) current.hostKey else current.guestKey) else "",
-            winnerNick = if (res.outcome == ShotOutcome.WIN) shooterNick else "",
+            currentTurn = if (isWin) "" else nextTurn,
+            status = if (isWin) "finished" else "battle",
+            winnerKey = winKey,
+            winnerNick = winNick,
             lastEvent = eventMsg,
-            updatedAt = bridge.currentTimeMillis()
+            updatedAt = now
         )
-        bridge.httpPut("$FIREBASE_BASE_URL/tables/$tableId.json", json.encodeToString(updated))
-        return updated
+    }
+
+    suspend fun forfeitOrCloseTable(table: OnlineTable, isHost: Boolean) {
+        if (table.id.isBlank()) return
+        if (table.status == "waiting" || table.guestKey.isBlank()) {
+            removeTable(table.id)
+            return
+        }
+        if (table.status == "finished") return
+
+        val leaverNick = if (isHost) table.hostNick else table.guestNick
+        val winnerKey = if (isHost) table.guestKey else table.hostKey
+        val winnerNick = if (isHost) table.guestNick else table.hostNick
+        val now = bridge.currentTimeMillis()
+
+        val patchBody = buildJsonObject {
+            put("status", "finished")
+            put("currentTurn", "")
+            put("winnerKey", winnerKey)
+            put("winnerNick", winnerNick)
+            put("lastEvent", "$leaverNick vzdal bitvu — vítězí $winnerNick!")
+            put("updatedAt", now)
+        }.toString()
+
+        bridge.httpPatch("$FIREBASE_BASE_URL/tables/${table.id}.json", patchBody)
     }
 
     suspend fun removeTable(tableId: String) {
-        bridge.httpDelete("$FIREBASE_BASE_URL/tables/$tableId.json")
+        if (tableId.isNotBlank()) {
+            bridge.httpDelete("$FIREBASE_BASE_URL/tables/$tableId.json")
+        }
     }
 }
 

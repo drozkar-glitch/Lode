@@ -1,5 +1,6 @@
 package cz.mares.lode
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,9 +9,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -28,6 +31,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val AXIS_LETTERS = listOf("A", "B", "C", "D", "E", "F", "G", "H", "I", "J")
+
 @Composable
 fun PaperGridBoard(
     ships: List<PlacedShip>,
@@ -44,18 +49,34 @@ fun PaperGridBoard(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalPaperPalette.current
-    val letters = listOf("A", "B", "C", "D", "E", "F", "G", "H", "I", "J")
-    val labelColWidth = 24.dp
-    val labelRowHeight = 18.dp
+    val labelColWidth = 26.dp
+    val labelRowHeight = 20.dp
+
+    val pulseProgress = if (lastShotCoord != null) {
+        val infiniteTransition = rememberInfiniteTransition(label = "shot_pulse")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "shot_pulse_val"
+        )
+        anim
+    } else {
+        0f
+    }
 
     BoxWithConstraints(
         modifier = modifier
             .widthIn(max = 500.dp)
             .fillMaxWidth()
+            .shadow(elevation = 3.dp, shape = RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .background(palette.paperBackground)
             .border(1.5.dp, palette.gridMajorLine, RoundedCornerShape(16.dp))
-            .padding(6.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
         val gridSide = (maxWidth - labelColWidth).coerceAtLeast(140.dp)
 
@@ -67,11 +88,17 @@ fun PaperGridBoard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Spacer(modifier = Modifier.width(labelColWidth))
-                letters.forEach { letter ->
+                AXIS_LETTERS.forEachIndexed { colIdx, letter ->
+                    val isHighlighted = lastShotCoord?.x == colIdx
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .padding(horizontal = 1.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(
+                                if (isHighlighted) palette.axisHighlightFill else Color.Transparent
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -81,8 +108,8 @@ fun PaperGridBoard(
                             lineHeight = 12.sp,
                             maxLines = 1,
                             softWrap = false,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.axisText
+                            fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.Bold,
+                            color = if (isHighlighted) palette.axisHighlightText else palette.axisText
                         )
                     }
                 }
@@ -102,10 +129,16 @@ fun PaperGridBoard(
                         .height(gridSide)
                 ) {
                     for (row in 1..GRID_SIZE) {
+                        val isHighlighted = lastShotCoord?.y == (row - 1)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .padding(vertical = 1.dp, horizontal = 2.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(
+                                if (isHighlighted) palette.axisHighlightFill else Color.Transparent
+                            ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -115,8 +148,8 @@ fun PaperGridBoard(
                                 lineHeight = 12.sp,
                                 maxLines = 1,
                                 softWrap = false,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.axisText
+                                fontWeight = if (isHighlighted) FontWeight.ExtraBold else FontWeight.Bold,
+                                color = if (isHighlighted) palette.axisHighlightText else palette.axisText
                             )
                         }
                     }
@@ -160,7 +193,21 @@ fun PaperGridBoard(
                 ) {
                     val cell = size.width / GRID_SIZE.toFloat()
 
-                    // Podbarveni vysrafovanych poli okolo potopenych lodi (nejprve pod mrizku)
+                    // Jemne vodici podbarveni radku a sloupce posledniho vystrelu
+                    if (lastShotCoord != null && lastShotCoord.inBounds()) {
+                        drawRect(
+                            color = palette.selectedOutline.copy(alpha = 0.055f),
+                            topLeft = Offset(lastShotCoord.x * cell, 0f),
+                            size = Size(cell, size.height)
+                        )
+                        drawRect(
+                            color = palette.selectedOutline.copy(alpha = 0.055f),
+                            topLeft = Offset(0f, lastShotCoord.y * cell),
+                            size = Size(size.width, cell)
+                        )
+                    }
+
+                    // Podbarveni vysrafovanych poli okolo potopenych lodi (pod mrizku)
                     for (hy in 0 until GRID_SIZE) {
                         for (hx in 0 until GRID_SIZE) {
                             if (BattleshipEngine.markAt(marks, hx, hy) == CellMark.HALO) {
@@ -173,20 +220,35 @@ fun PaperGridBoard(
                         }
                     }
 
-                    // Sesitovy okraj
+                    // Dvojity sesitovy okraj na leve strane mrizky
                     drawLine(
-                        color = palette.marginLine.copy(alpha = 0.5f),
+                        color = palette.marginLine.copy(alpha = 0.55f),
                         start = Offset(1.5f, 0f),
                         end = Offset(1.5f, size.height),
-                        strokeWidth = 2f
+                        strokeWidth = 1.8f
+                    )
+                    drawLine(
+                        color = palette.marginLine.copy(alpha = 0.28f),
+                        start = Offset(4.2f, 0f),
+                        end = Offset(4.2f, size.height),
+                        strokeWidth = 1.0f
                     )
 
-                    // Ctvereckovana mrizka 10x10
+                    // Ctvereckovana mrizka 10x10 (stredova linka 5 jemne zvyraznena pro orientaci)
                     for (i in 0..GRID_SIZE) {
                         val pos = i * cell
-                        val isMajor = (i == 0 || i == GRID_SIZE)
-                        val lineCol = if (isMajor) palette.gridMajorLine else palette.gridLine
-                        val strokeW = if (isMajor) 1.9f else 1.15f
+                        val isOuter = (i == 0 || i == GRID_SIZE)
+                        val isMid = (i == 5)
+                        val lineCol = when {
+                            isOuter -> palette.gridMajorLine
+                            isMid -> palette.gridMajorLine.copy(alpha = 0.65f)
+                            else -> palette.gridLine
+                        }
+                        val strokeW = when {
+                            isOuter -> 2.0f
+                            isMid -> 1.45f
+                            else -> 1.1f
+                        }
 
                         drawLine(
                             color = lineCol,
@@ -224,7 +286,8 @@ fun PaperGridBoard(
                             ship = ship,
                             cell = cell,
                             fillColor = fillColor,
-                            strokeColor = strokeColor
+                            strokeColor = strokeColor,
+                            isSunk = sunk
                         )
                     }
 
@@ -234,16 +297,27 @@ fun PaperGridBoard(
                             ship = previewShip,
                             cell = cell,
                             fillColor = if (previewValid) palette.validFill else palette.conflictFill,
-                            strokeColor = if (previewValid) palette.validGreen else palette.conflictRed
+                            strokeColor = if (previewValid) palette.validGreen else palette.conflictRed,
+                            isSunk = false
                         )
                     }
 
-                    // Zvyrazneni posledniho vystrelu (pouze behem probihajici bitvy)
+                    // Pulzujici zamerovac posledniho vystrelu
                     if (lastShotCoord != null && lastShotCoord.inBounds()) {
+                        val lx = lastShotCoord.x * cell
+                        val ly = lastShotCoord.y * cell
                         drawRect(
-                            color = palette.selectedOutline.copy(alpha = 0.24f),
-                            topLeft = Offset(lastShotCoord.x * cell, lastShotCoord.y * cell),
+                            color = palette.selectedOutline.copy(alpha = 0.16f + 0.10f * pulseProgress),
+                            topLeft = Offset(lx, ly),
                             size = Size(cell, cell)
+                        )
+                        val center = Offset(lx + cell * 0.5f, ly + cell * 0.5f)
+                        val ringRadius = cell * (0.33f + 0.13f * pulseProgress)
+                        drawCircle(
+                            color = palette.selectedOutline.copy(alpha = 0.72f - 0.35f * pulseProgress),
+                            radius = ringRadius,
+                            center = center,
+                            style = Stroke(width = (cell * 0.065f).coerceAtLeast(1.8f))
                         )
                     }
 
@@ -253,13 +327,21 @@ fun PaperGridBoard(
                             val mark = BattleshipEngine.markAt(marks, x, y)
                             val left = x * cell
                             val top = y * cell
+                            val center = Offset(left + cell * 0.5f, top + cell * 0.5f)
                             when (mark) {
                                 CellMark.EMPTY -> Unit
                                 CellMark.MISS -> {
+                                    // Kapka / krouzek propiskou na vode
+                                    drawCircle(
+                                        color = palette.missDot.copy(alpha = 0.25f),
+                                        radius = cell * 0.23f,
+                                        center = center,
+                                        style = Stroke(width = (cell * 0.045f).coerceAtLeast(1.1f))
+                                    )
                                     drawCircle(
                                         color = palette.missDot,
-                                        radius = cell * 0.14f,
-                                        center = Offset(left + cell * 0.5f, top + cell * 0.5f)
+                                        radius = cell * 0.135f,
+                                        center = center
                                     )
                                 }
                                 CellMark.HALO -> {
@@ -288,7 +370,7 @@ fun PaperGridBoard(
                                         )
                                     }
                                     val pad = cell * 0.18f
-                                    val strokeW = (cell * 0.11f).coerceAtLeast(2.4f)
+                                    val strokeW = (cell * 0.115f).coerceAtLeast(2.4f)
                                     drawLine(
                                         color = palette.hitRed,
                                         start = Offset(left + pad, top + pad),
@@ -317,14 +399,24 @@ private fun DrawScope.drawPenShip(
     ship: PlacedShip,
     cell: Float,
     fillColor: Color,
-    strokeColor: Color
+    strokeColor: Color,
+    isSunk: Boolean
 ) {
-    val cells = ship.cells().filter { it.inBounds() }
-    val cellSet = cells.toSet()
-    val borderStroke = (cell * 0.085f).coerceAtLeast(2.2f)
+    val cells = ship.cells()
+    val borderStroke = (cell * 0.088f).coerceAtLeast(2.3f)
     val hatchStroke = (cell * 0.038f).coerceAtLeast(1.1f)
 
+    fun hasShipCell(tx: Int, ty: Int): Boolean {
+        for (item in cells) {
+            if (item.x == tx && item.y == ty && item.inBounds()) return true
+        }
+        return false
+    }
+
+    val bridgeCell = if (cells.size >= 3) cells[cells.size / 2] else cells.firstOrNull()
+
     for (c in cells) {
+        if (!c.inBounds()) continue
         val left = c.x * cell
         val top = c.y * cell
         val right = left + cell
@@ -337,28 +429,38 @@ private fun DrawScope.drawPenShip(
         )
 
         drawLine(
-            color = strokeColor.copy(alpha = 0.42f),
+            color = strokeColor.copy(alpha = 0.40f),
             start = Offset(left + cell * 0.15f, top + cell * 0.55f),
             end = Offset(left + cell * 0.55f, top + cell * 0.15f),
             strokeWidth = hatchStroke,
             cap = StrokeCap.Round
         )
         drawLine(
-            color = strokeColor.copy(alpha = 0.42f),
+            color = strokeColor.copy(alpha = 0.40f),
             start = Offset(left + cell * 0.2f, top + cell * 0.85f),
             end = Offset(left + cell * 0.85f, top + cell * 0.2f),
             strokeWidth = hatchStroke,
             cap = StrokeCap.Round
         )
         drawLine(
-            color = strokeColor.copy(alpha = 0.42f),
+            color = strokeColor.copy(alpha = 0.40f),
             start = Offset(left + cell * 0.48f, top + cell * 0.88f),
             end = Offset(left + cell * 0.88f, top + cell * 0.48f),
             strokeWidth = hatchStroke,
             cap = StrokeCap.Round
         )
 
-        if (Coord(c.x, c.y - 1) !in cellSet) {
+        // Malý velitelský průzor propiskou u nepotopené lodi
+        if (!isSunk && bridgeCell == c) {
+            drawCircle(
+                color = strokeColor.copy(alpha = 0.65f),
+                radius = cell * 0.14f,
+                center = Offset(left + cell * 0.5f, top + cell * 0.5f),
+                style = Stroke(width = (cell * 0.05f).coerceAtLeast(1.3f))
+            )
+        }
+
+        if (!hasShipCell(c.x, c.y - 1)) {
             drawLine(
                 color = strokeColor,
                 start = Offset(left, top),
@@ -367,7 +469,7 @@ private fun DrawScope.drawPenShip(
                 cap = StrokeCap.Round
             )
         }
-        if (Coord(c.x, c.y + 1) !in cellSet) {
+        if (!hasShipCell(c.x, c.y + 1)) {
             drawLine(
                 color = strokeColor,
                 start = Offset(left, bottom),
@@ -376,7 +478,7 @@ private fun DrawScope.drawPenShip(
                 cap = StrokeCap.Round
             )
         }
-        if (Coord(c.x - 1, c.y) !in cellSet) {
+        if (!hasShipCell(c.x - 1, c.y)) {
             drawLine(
                 color = strokeColor,
                 start = Offset(left, top),
@@ -385,7 +487,7 @@ private fun DrawScope.drawPenShip(
                 cap = StrokeCap.Round
             )
         }
-        if (Coord(c.x + 1, c.y) !in cellSet) {
+        if (!hasShipCell(c.x + 1, c.y)) {
             drawLine(
                 color = strokeColor,
                 start = Offset(right, top),
@@ -409,7 +511,7 @@ fun MiniPaperRadar(
             .size(sizeDp)
             .clip(RoundedCornerShape(10.dp))
             .background(palette.paperBackground)
-            .border(1.dp, palette.gridMajorLine, RoundedCornerShape(10.dp))
+            .border(1.2.dp, palette.gridMajorLine, RoundedCornerShape(10.dp))
     ) {
         val cell = size.width / GRID_SIZE.toFloat()
         for (i in 1 until GRID_SIZE) {
@@ -482,38 +584,51 @@ fun ShipSilhouetteMini(
 @Composable
 fun DiceFaceCanvas(
     value: Int,
-    sizeDp: Dp = 64.dp,
-    accent: Color
+    sizeDp: Dp = 66.dp,
+    accent: Color,
+    isWinner: Boolean = false
 ) {
+    val safeVal = value.coerceIn(1, 6)
     Canvas(modifier = Modifier.size(sizeDp)) {
-        val r = size.width * 0.2f
+        val r = size.width * 0.22f
+        val box = size.width - 5f
+
+        // 3D stin kostky
         drawRoundRect(
-            color = accent.copy(alpha = 0.25f),
-            topLeft = Offset(3f, 5f),
-            size = Size(size.width - 4f, size.height - 4f),
+            color = accent.copy(alpha = if (isWinner) 0.38f else 0.22f),
+            topLeft = Offset(4f, 5f),
+            size = Size(box, box),
             cornerRadius = CornerRadius(r, r)
         )
+        // Telo kostky
         drawRoundRect(
             color = Color(0xFFFDFEFF),
             topLeft = Offset(0f, 0f),
-            size = Size(size.width - 4f, size.height - 4f),
+            size = Size(box, box),
             cornerRadius = CornerRadius(r, r)
         )
+        // Jemny horni 3D odlesk
         drawRoundRect(
-            color = accent,
+            color = Color(0xFFFFFFFF),
+            topLeft = Offset(box * 0.08f, box * 0.06f),
+            size = Size(box * 0.84f, box * 0.24f),
+            cornerRadius = CornerRadius(r * 0.7f, r * 0.7f)
+        )
+        // Obrys kostky
+        drawRoundRect(
+            color = if (isWinner) Color(0xFF1B8A4B) else accent,
             topLeft = Offset(0f, 0f),
-            size = Size(size.width - 4f, size.height - 4f),
+            size = Size(box, box),
             cornerRadius = CornerRadius(r, r),
-            style = Stroke(width = 2.4f)
+            style = Stroke(width = if (isWinner) 3.2f else 2.4f)
         )
 
-        val box = size.width - 4f
-        val dotR = box * 0.088f
+        val dotR = box * 0.092f
         val c1 = box * 0.27f
         val c2 = box * 0.50f
         val c3 = box * 0.73f
 
-        val pips = when (value.coerceIn(1, 6)) {
+        val pips = when (safeVal) {
             1 -> listOf(Offset(c2, c2))
             2 -> listOf(Offset(c1, c1), Offset(c3, c3))
             3 -> listOf(Offset(c1, c1), Offset(c2, c2), Offset(c3, c3))
@@ -525,8 +640,18 @@ fun DiceFaceCanvas(
                 Offset(c1, c3), Offset(c3, c3)
             )
         }
+        val pipColor = if (safeVal == 1) Color(0xFFC62828) else Color(0xFF102A43)
         for (p in pips) {
-            drawCircle(color = Color(0xFF102A43), radius = dotR, center = p)
+            drawCircle(
+                color = Color(0x22000000),
+                radius = dotR * 1.12f,
+                center = Offset(p.x + 0.8f, p.y + 1.0f)
+            )
+            drawCircle(
+                color = pipColor,
+                radius = dotR,
+                center = p
+            )
         }
     }
 }

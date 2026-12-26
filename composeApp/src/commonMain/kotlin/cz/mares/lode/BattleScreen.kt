@@ -62,6 +62,7 @@ fun BotBattleScreen(
 
     var phase by remember { mutableStateOf("dice") }
     var isRollingDice by remember { mutableStateOf(false) }
+    var diceResolved by remember { mutableStateOf(false) }
     var playerDice by remember { mutableStateOf(1) }
     var botDice by remember { mutableStateOf(1) }
     var diceMessage by remember { mutableStateOf("Hoď kostkou — vyšší číslo pálí první!") }
@@ -74,10 +75,11 @@ fun BotBattleScreen(
     var battleBanner by remember { mutableStateOf("") }
     var playerWon by remember { mutableStateOf(false) }
     var resultSaved by remember { mutableStateOf(false) }
+    var confirmExitDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(phase, isPlayerTurn) {
         if (phase == "battle" && !isPlayerTurn) {
-            delay(550L)
+            delay(520L)
             while (phase == "battle" && !isPlayerTurn) {
                 val shot = BattleshipEngine.chooseBotShot(
                     difficulty = difficulty,
@@ -137,6 +139,42 @@ fun BotBattleScreen(
         }
     }
 
+    if (confirmExitDialog) {
+        AlertDialog(
+            onDismissRequest = { confirmExitDialog = false },
+            title = { Text("Ukončit rozehranou bitvu?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Opravdu chceš opustit rozehranou partii proti botovi (${difficulty.title})? Aktuální stav papíru nebude uložen.",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmExitDialog = false
+                        onExit()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Ukončit bitvu")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirmExitDialog = false }) {
+                    Text("Hrát dál")
+                }
+            }
+        )
+    }
+
+    val enemyRemaining = remember(botFleet, marksOnBot) {
+        botFleet.count { !BattleshipEngine.isShipSunk(it, marksOnBot) }
+    }
+    val myRemaining = remember(playerFleet, marksOnPlayer) {
+        playerFleet.count { !BattleshipEngine.isShipSunk(it, marksOnPlayer) }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isPortrait = maxHeight >= maxWidth
         val reservedHeight = if (phase == "finished") 312.dp else 258.dp
@@ -165,7 +203,11 @@ fun BotBattleScreen(
                     OutlinedButton(
                         onClick = {
                             feedback.onTap()
-                            onExit()
+                            if (phase == "battle") {
+                                confirmExitDialog = true
+                            } else {
+                                onExit()
+                            }
                         },
                         modifier = Modifier.heightIn(min = 40.dp),
                         shape = RoundedCornerShape(12.dp),
@@ -221,23 +263,32 @@ fun BotBattleScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Ty", fontWeight = FontWeight.Bold)
                                 Spacer(modifier = Modifier.height(6.dp))
-                                DiceFaceCanvas(value = playerDice, accent = MaterialTheme.colorScheme.primary)
+                                DiceFaceCanvas(
+                                    value = playerDice,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    isWinner = diceResolved && playerDice > botDice
+                                )
                             }
                             Text("VS", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(difficulty.title, fontWeight = FontWeight.Bold)
                                 Spacer(modifier = Modifier.height(6.dp))
-                                DiceFaceCanvas(value = botDice, accent = MaterialTheme.colorScheme.secondary)
+                                DiceFaceCanvas(
+                                    value = botDice,
+                                    accent = MaterialTheme.colorScheme.secondary,
+                                    isWinner = diceResolved && botDice > playerDice
+                                )
                             }
                         }
 
                         Spacer(modifier = Modifier.height(18.dp))
 
                         Button(
-                            enabled = !isRollingDice,
+                            enabled = !isRollingDice && !diceResolved,
                             onClick = {
                                 scope.launch {
                                     isRollingDice = true
+                                    diceResolved = false
                                     feedback.onDiceRoll()
                                     repeat(11) { step ->
                                         if (step == 5) {
@@ -257,6 +308,7 @@ fun BotBattleScreen(
                                         diceMessage = "Shoda $finalP : $finalB! Hoď kostkou znovu."
                                         isRollingDice = false
                                     } else {
+                                        diceResolved = true
                                         feedback.onTap()
                                         val playerStarts = finalP > finalB
                                         diceMessage = if (playerStarts) {
@@ -264,7 +316,7 @@ fun BotBattleScreen(
                                         } else {
                                             "Padlo $finalP : $finalB — první pálí ${difficulty.title}!"
                                         }
-                                        delay(900L)
+                                        delay(950L)
                                         isPlayerTurn = playerStarts
                                         battleBanner = if (playerStarts) {
                                             "Jsi na tahu! Klepni na pole soupeře a vystřel."
@@ -307,8 +359,6 @@ fun BotBattleScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                val enemyRemaining = botFleet.count { !BattleshipEngine.isShipSunk(it, marksOnBot) }
-                                val myRemaining = playerFleet.count { !BattleshipEngine.isShipSunk(it, marksOnPlayer) }
                                 Text(
                                     text = when {
                                         phase == "finished" && playerWon -> "🏆 Vítězství! ($playerShotsCount ran)"
@@ -337,8 +387,8 @@ fun BotBattleScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Soupeř: $enemyRemaining/10  •  Já: $myRemaining/10",
-                                    fontSize = 12.sp,
+                                    text = "Soupeř: $enemyRemaining/10  •  Já: $myRemaining/10  •  Výstřely: $playerShotsCount",
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false
@@ -385,8 +435,8 @@ fun BotBattleScreen(
 
                 PaperViewSwitcher(
                     viewingEnemyPaper = viewingEnemyPaper,
-                    enemyLabel = "🎯 Papír soupeře",
-                    ownLabel = "🛡️ Moje flotila",
+                    enemyLabel = "🎯 Soupeř ($enemyRemaining/10)",
+                    ownLabel = "🛡️ Moje ($myRemaining/10)",
                     onSelectEnemy = {
                         feedback.onTap()
                         viewingEnemyPaper = true
@@ -483,17 +533,21 @@ fun OnlineBattleScreen(
     var viewingEnemyPaper by remember { mutableStateOf(true) }
     var isRollingDice by remember { mutableStateOf(false) }
     var dicePreview by remember { mutableStateOf(1) }
-    var resultRecorded by remember { mutableStateOf(false) }
+    var resultRecorded by remember { mutableStateOf(firebase.isTableResultRecorded(initialTable.id)) }
     var actionBusy by remember { mutableStateOf(false) }
+    var showLeaveDialog by remember { mutableStateOf(false) }
 
     var prevHostMarks by remember { mutableStateOf(initialTable.marksOnHost) }
     var prevGuestMarks by remember { mutableStateOf(initialTable.marksOnGuest) }
     var prevStatus by remember { mutableStateOf(initialTable.status) }
+    var lastShotOnHost by remember { mutableStateOf<Coord?>(null) }
+    var lastShotOnGuest by remember { mutableStateOf<Coord?>(null) }
 
     val isHost = table.hostKey == myKey
 
-    LaunchedEffect(table.id) {
-        while (true) {
+    // Polling bezi pouze dokud stul neni dohrany (setri baterii i mobilni data)
+    LaunchedEffect(table.id, table.status) {
+        while (table.status != "finished") {
             delay(2000L)
             val remote = firebase.fetchTable(table.id)
             if (remote != null) {
@@ -502,22 +556,20 @@ fun OnlineBattleScreen(
         }
     }
 
-    // Zvukova a hapticka odezva pro vlastni i souperovy vystrely v online partii
+    // Zvukova a hapticka odezva + detekce posledni zasazene souradnice pro zamerovac
     LaunchedEffect(table.marksOnHost, table.marksOnGuest, table.status) {
         if (table.marksOnHost != prevHostMarks) {
-            triggerDiffFeedback(
-                oldMarks = BattleshipEngine.decodeMarks(prevHostMarks),
-                newMarks = BattleshipEngine.decodeMarks(table.marksOnHost),
-                feedback = feedback
-            )
+            val oldList = BattleshipEngine.decodeMarks(prevHostMarks)
+            val newList = BattleshipEngine.decodeMarks(table.marksOnHost)
+            lastShotOnHost = BattleshipEngine.findLastChangedShotCoord(oldList, newList) ?: lastShotOnHost
+            triggerDiffFeedback(oldMarks = oldList, newMarks = newList, feedback = feedback)
             prevHostMarks = table.marksOnHost
         }
         if (table.marksOnGuest != prevGuestMarks) {
-            triggerDiffFeedback(
-                oldMarks = BattleshipEngine.decodeMarks(prevGuestMarks),
-                newMarks = BattleshipEngine.decodeMarks(table.marksOnGuest),
-                feedback = feedback
-            )
+            val oldList = BattleshipEngine.decodeMarks(prevGuestMarks)
+            val newList = BattleshipEngine.decodeMarks(table.marksOnGuest)
+            lastShotOnGuest = BattleshipEngine.findLastChangedShotCoord(oldList, newList) ?: lastShotOnGuest
+            triggerDiffFeedback(oldMarks = oldList, newMarks = newList, feedback = feedback)
             prevGuestMarks = table.marksOnGuest
         }
         if (prevStatus != "finished" && table.status == "finished") {
@@ -543,14 +595,20 @@ fun OnlineBattleScreen(
         BattleshipEngine.decodeMarks(if (isHost) table.marksOnHost else table.marksOnGuest)
     }
 
+    // Ochrana proti opakovanemu zapocteni vysledku do zebricku
     LaunchedEffect(table.status, table.winnerKey) {
         if (table.status == "finished" && !resultRecorded && table.winnerKey.isNotBlank()) {
-            resultRecorded = true
-            val won = table.winnerKey == myKey
-            val myShots = marksOnEnemy.count {
-                it == CellMark.MISS || it == CellMark.HIT || it == CellMark.SUNK
+            if (!firebase.isTableResultRecorded(table.id)) {
+                resultRecorded = true
+                firebase.markTableResultRecorded(table.id)
+                val won = table.winnerKey == myKey
+                val myShots = marksOnEnemy.count {
+                    it == CellMark.MISS || it == CellMark.HIT || it == CellMark.SUNK
+                }
+                firebase.recordGameResult(category = "online", won = won, shotsFiredByPlayer = myShots)
+            } else {
+                resultRecorded = true
             }
-            firebase.recordGameResult(category = "online", won = won, shotsFiredByPlayer = myShots)
         }
     }
 
@@ -562,6 +620,62 @@ fun OnlineBattleScreen(
     val isMyTurn = (isHost && table.currentTurn == "host") || (!isHost && table.currentTurn == "guest")
     val myRolledVal = if (isHost) table.hostDice else table.guestDice
     val oppRolledVal = if (isHost) table.guestDice else table.hostDice
+
+    val enemyRemaining = remember(enemyFleet, marksOnEnemy) {
+        if (enemyFleet.isNotEmpty()) {
+            enemyFleet.count { !BattleshipEngine.isShipSunk(it, marksOnEnemy) }
+        } else {
+            10
+        }
+    }
+    val myRemaining = remember(myFleet, marksOnMe) {
+        myFleet.count { !BattleshipEngine.isShipSunk(it, marksOnMe) }
+    }
+
+    val lastShotOnEnemy = if (isHost) lastShotOnGuest else lastShotOnHost
+    val lastShotOnMyBoard = if (isHost) lastShotOnHost else lastShotOnGuest
+
+    if (showLeaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showLeaveDialog = false },
+            title = { Text("Opustit online stůl?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Bitva s hráčem $opponentNick právě probíhá. Můžeš se jen vrátit do lobby (stůl zůstane rozehraný), nebo partii čestně vzdát.",
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLeaveDialog = false
+                        scope.launch {
+                            firebase.forfeitOrCloseTable(table, isHost = isHost)
+                            onExit()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("🏳️ Vzdát bitvu")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            showLeaveDialog = false
+                            onExit()
+                        }
+                    ) {
+                        Text("Do lobby")
+                    }
+                    OutlinedButton(onClick = { showLeaveDialog = false }) {
+                        Text("Zůstat")
+                    }
+                }
+            }
+        )
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isPortrait = maxHeight >= maxWidth
@@ -591,11 +705,15 @@ fun OnlineBattleScreen(
                     OutlinedButton(
                         onClick = {
                             feedback.onTap()
-                            scope.launch {
-                                if (table.status == "waiting" && isHost) {
-                                    firebase.removeTable(table.id)
+                            if (table.status == "dice" || table.status == "battle") {
+                                showLeaveDialog = true
+                            } else {
+                                scope.launch {
+                                    if (table.status == "waiting" && isHost) {
+                                        firebase.removeTable(table.id)
+                                    }
+                                    onExit()
                                 }
-                                onExit()
                             }
                         },
                         modifier = Modifier.heightIn(min = 40.dp),
@@ -756,12 +874,6 @@ fun OnlineBattleScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    val enemyRemaining = if (enemyFleet.isNotEmpty()) {
-                                        enemyFleet.count { !BattleshipEngine.isShipSunk(it, marksOnEnemy) }
-                                    } else {
-                                        10
-                                    }
-                                    val myRemaining = myFleet.count { !BattleshipEngine.isShipSunk(it, marksOnMe) }
                                     Text(
                                         text = when {
                                             table.status == "finished" && table.winnerKey == myKey -> "🏆 Vítězství u online stolu!"
@@ -772,7 +884,12 @@ fun OnlineBattleScreen(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
                                         lineHeight = 18.sp,
-                                        maxLines = 2
+                                        maxLines = 2,
+                                        color = if (isMyTurn || (table.status == "finished" && table.winnerKey == myKey)) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
@@ -833,8 +950,8 @@ fun OnlineBattleScreen(
 
                     PaperViewSwitcher(
                         viewingEnemyPaper = viewingEnemyPaper,
-                        enemyLabel = "🎯 Papír soupeře",
-                        ownLabel = "🛡️ Moje flotila",
+                        enemyLabel = "🎯 Soupeř ($enemyRemaining/10)",
+                        ownLabel = "🛡️ Moje ($myRemaining/10)",
                         onSelectEnemy = {
                             feedback.onTap()
                             viewingEnemyPaper = true
@@ -853,6 +970,7 @@ fun OnlineBattleScreen(
                             ships = enemyFleet,
                             showAllShips = (table.status == "finished"),
                             marks = marksOnEnemy,
+                            lastShotCoord = if (table.status == "finished") null else lastShotOnEnemy,
                             onCellTap = { coord ->
                                 if (table.status != "battle" || !isMyTurn || actionBusy) return@PaperGridBoard
                                 if (BattleshipEngine.markAt(marksOnEnemy, coord.x, coord.y) != CellMark.EMPTY) {
@@ -872,7 +990,8 @@ fun OnlineBattleScreen(
                             modifier = Modifier.widthIn(max = boardMaxWidth),
                             ships = myFleet,
                             showAllShips = true,
-                            marks = marksOnMe
+                            marks = marksOnMe,
+                            lastShotCoord = if (table.status == "finished") null else lastShotOnMyBoard
                         )
                     }
 

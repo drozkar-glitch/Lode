@@ -48,7 +48,12 @@ android {
     }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -66,4 +71,6 @@ android {
 dependencies {
     implementation(project(":composeApp"))
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.ui:ui-tooling-preview:1.13.0")
+    debugImplementation("androidx.compose.ui:ui-tooling:1.13.0")
 }

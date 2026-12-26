@@ -1,5 +1,7 @@
 package cz.mares.lode
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -25,12 +28,14 @@ fun AccountAuthDialog(
     credentialBridge: CredentialBridge,
     currentNick: String?,
     onDismiss: () -> Unit,
+    onOpenPrivacy: () -> Unit,
     onAccountChanged: (String?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var nick by remember { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var isRegisterMode by remember { mutableStateOf(false) }
+    var consentChecked by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var confirmDeleteAsk by remember { mutableStateOf(false) }
@@ -39,15 +44,26 @@ fun AccountAuthDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = {
             Text(
-                text = if (currentNick != null) "Hráčský účet ($currentNick)" else if (isRegisterMode) "Nová registrace" else "Přihlášení hráče",
+                text = if (currentNick != null) {
+                    "Hráčský účet ($currentNick)"
+                } else if (isRegisterMode) {
+                    "Nová registrace hráče"
+                } else {
+                    "Přihlášení hráče"
+                },
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (currentNick != null) {
                     Text(
-                        text = "Jsi přihlášen jako $currentNick. Tvoje výsledky se ukládají do žebříčku a můžeš zakládat online stoly 1v1.",
+                        text = "Jsi přihlášen jako $currentNick. Tvoje výsledky se synchronizují do online žebříčku TOP 50 a můžeš zakládat online stoly 1v1.",
                         fontSize = 14.sp
                     )
                     if (errorMsg != null) {
@@ -56,7 +72,9 @@ fun AccountAuthDialog(
                     if (!confirmDeleteAsk) {
                         OutlinedButton(
                             onClick = { confirmDeleteAsk = true },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 46.dp),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         ) {
@@ -69,7 +87,7 @@ fun AccountAuthDialog(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
-                                    text = "Opravdu trvale smazat účet $currentNick včetně výsledků v žebříčku?",
+                                    text = "Opravdu trvale smazat účet $currentNick včetně výsledků v online žebříčku a otevřených stolů?",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -102,6 +120,13 @@ fun AccountAuthDialog(
                             }
                         }
                     }
+
+                    TextButton(
+                        onClick = onOpenPrivacy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("⚖️ Zásady soukromí a správa údajů (GDPR)", fontSize = 12.sp)
+                    }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -116,7 +141,7 @@ fun AccountAuthDialog(
                         )
                     }
 
-                    if (credentialBridge.isSupported) {
+                    if (!isRegisterMode && credentialBridge.isSupported) {
                         OutlinedButton(
                             enabled = !busy,
                             onClick = {
@@ -129,7 +154,9 @@ fun AccountAuthDialog(
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 46.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Text("🔑 Vyplnit uložený účet", maxLines = 1, softWrap = false)
@@ -138,21 +165,63 @@ fun AccountAuthDialog(
 
                     OutlinedTextField(
                         value = nick,
-                        onValueChange = { nick = it },
-                        label = { Text("Přezdívka (Nick)") },
+                        onValueChange = { if (it.length <= 18) nick = it },
+                        label = { Text("Přezdívka (3–18 znaků)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     OutlinedTextField(
                         value = secret,
-                        onValueChange = { secret = it },
+                        onValueChange = { if (it.length <= 64) secret = it },
                         label = { Text("Heslo nebo PIN (min. 4 znaky)") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (isRegisterMode) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "🔒 Ukládá se pouze herní přezdívka, otisk hesla (SHA-256) a skóre v žebříčku (EU server). Nepoužívej celé skutečné jméno. Účet lze kdykoliv smazat přímo v aplikaci.",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { consentChecked = !consentChecked }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = consentChecked,
+                                        onCheckedChange = { consentChecked = it }
+                                    )
+                                    Text(
+                                        text = "Souhlasím se Zásadami soukromí a pravidly slušné přezdívky",
+                                        fontSize = 12.sp,
+                                        lineHeight = 15.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = onOpenPrivacy,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) {
+                        Text("⚖️ Přečíst Zásady soukromí a podmínky", fontSize = 12.sp)
+                    }
 
                     if (errorMsg != null) {
                         Text(
@@ -179,6 +248,10 @@ fun AccountAuthDialog(
                 Button(
                     enabled = !busy,
                     onClick = {
+                        if (isRegisterMode && !consentChecked) {
+                            errorMsg = "Před vytvořením online účtu prosím potvrď souhlas se Zásadami soukromí."
+                            return@Button
+                        }
                         scope.launch {
                             busy = true
                             errorMsg = null
@@ -224,6 +297,10 @@ fun OnlineLobbyScreen(
     onCreateTableRequest: () -> Unit,
     onJoinTableRequest: (OnlineTable) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val myKey = remember(currentNick) {
+        currentNick?.let { firebase.normalizeUserKey(it) } ?: ""
+    }
     var tables by remember { mutableStateOf<List<OnlineTable>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
@@ -255,6 +332,20 @@ fun OnlineLobbyScreen(
                 Text("← Zpět", maxLines = 1, softWrap = false)
             }
             Text("Online stoly 1v1", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        loading = true
+                        tables = firebase.fetchOpenAndMyTables()
+                        loading = false
+                    }
+                },
+                modifier = Modifier.heightIn(min = 42.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text("↻", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -279,7 +370,9 @@ fun OnlineLobbyScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = onRequireAuth,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Text("Přihlásit / Registrovat hráče", maxLines = 1, softWrap = false)
@@ -322,10 +415,22 @@ fun OnlineLobbyScreen(
             }
         } else {
             tables.forEach { t ->
+                val isMine = myKey.isNotBlank() && (t.hostKey == myKey || t.guestKey == myKey)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 5.dp),
+                        .padding(vertical = 5.dp)
+                        .then(
+                            if (isMine) {
+                                Modifier.border(
+                                    1.4.dp,
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(16.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        ),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Row(
@@ -337,7 +442,7 @@ fun OnlineLobbyScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = t.title,
+                                text = if (isMine) "⭐ ${t.title}" else t.title,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 maxLines = 1,
@@ -362,7 +467,11 @@ fun OnlineLobbyScreen(
                             },
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Přisednout", maxLines = 1, softWrap = false)
+                            Text(
+                                text = if (isMine) "Pokračovat" else "Přisednout",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -374,21 +483,29 @@ fun OnlineLobbyScreen(
 @Composable
 fun LeaderboardScreen(
     firebase: FirebaseService,
+    currentNick: String?,
     onBack: () -> Unit
 ) {
     val categories = listOf(
-        "admiral" to "Admirál",
-        "lovec" to "Lovec",
-        "novacek" to "Nováček",
-        "online" to "Online 1v1"
+        "admiral" to "🎖️ Admirál",
+        "lovec" to "🧭 Lovec",
+        "novacek" to "⚓ Nováček",
+        "online" to "🌐 Online 1v1"
     )
     var selectedCat by remember { mutableStateOf("admiral") }
     var entries by remember { mutableStateOf<List<LeaderboardEntry>>(emptyList()) }
+    var isOffline by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
+
+    val localStats = remember(selectedCat, entries) {
+        firebase.loadLocalStats(selectedCat)
+    }
 
     LaunchedEffect(selectedCat) {
         loading = true
-        entries = firebase.fetchLeaderboard(selectedCat)
+        val res = firebase.fetchLeaderboardWithStatus(selectedCat)
+        entries = res.entries
+        isOffline = res.isOffline
         loading = false
     }
 
@@ -410,7 +527,7 @@ fun LeaderboardScreen(
             ) {
                 Text("← Zpět", maxLines = 1, softWrap = false)
             }
-            Text("Tabulky výsledků", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+            Text("Žebříčky TOP 50", fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -437,16 +554,68 @@ fun LeaderboardScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Osobni lokalni bilance v telefonu (100% dostupna i offline a bez uctu)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "📱 Moje bilance v tomto zařízení",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    val bestLocalText = if (localStats.bestShots in 1..100) "${localStats.bestShots} ran" else "-"
+                    Text(
+                        text = "Nejrychlejší výhra: $bestLocalText",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                }
+                Text(
+                    text = "${localStats.wins} V / ${localStats.losses} P",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (loading) {
-            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 CircularProgressIndicator()
+            }
+        } else if (isOffline) {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Text(
+                    text = "📡 Offline režim — výsledky tvých her jsou bezpečně uložené v telefonu. Online žebříček TOP 50 se zobrazí po připojení k internetu.",
+                    modifier = Modifier.padding(16.dp),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         } else if (entries.isEmpty()) {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Text(
-                    text = "V této kategorii zatím není žádný zapsaný výsledek. Přihlas se účtem a vyhraj první bitvu!",
+                    text = "V této online kategorii zatím není žádný zapsaný výsledek. Přihlas se účtem a vyhraj první bitvu!",
                     modifier = Modifier.padding(18.dp),
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -454,10 +623,29 @@ fun LeaderboardScreen(
             }
         } else {
             entries.forEachIndexed { idx, item ->
+                val isCurrentUser = currentNick != null &&
+                    firebase.normalizeUserKey(item.nick) == firebase.normalizeUserKey(currentNick)
+                val rankLabel = when (idx) {
+                    0 -> "🥇"
+                    1 -> "🥈"
+                    2 -> "🥉"
+                    else -> "${idx + 1}."
+                }
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 4.dp)
+                        .then(
+                            if (isCurrentUser) {
+                                Modifier.border(
+                                    1.5.dp,
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(14.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        ),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Row(
@@ -472,10 +660,10 @@ fun LeaderboardScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${idx + 1}.",
+                                text = rankLabel,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 16.sp,
-                                modifier = Modifier.width(32.dp)
+                                modifier = Modifier.width(34.dp)
                             )
                             Column {
                                 Text(

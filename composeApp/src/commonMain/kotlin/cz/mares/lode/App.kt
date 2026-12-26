@@ -1,5 +1,7 @@
 package cz.mares.lode
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,7 +30,7 @@ private sealed interface AppScreen {
 }
 
 @Composable
-fun App() {
+fun App(darkThemeOverride: Boolean? = null) {
     val platformBridge = rememberPlatformBridge()
     val credentialBridge = rememberCredentialBridge()
     val feedback = rememberFeedbackController(platformBridge)
@@ -35,12 +39,17 @@ fun App() {
 
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
     var selectedBot by remember { mutableStateOf(BotDifficulty.LOVEC) }
+    var themeMode by remember { mutableStateOf(firebase.loadThemeMode()) }
     var currentNick by remember { mutableStateOf(firebase.savedNick()) }
     var showAuthDialog by remember { mutableStateOf(false) }
     var showRulesDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
     var globalError by remember { mutableStateOf<String?>(null) }
 
-    LodeTheme {
+    LodeTheme(
+        themeMode = themeMode,
+        darkThemeOverride = darkThemeOverride
+    ) {
         Surface(
             modifier = Modifier
                 .fillMaxSize()
@@ -55,7 +64,15 @@ fun App() {
                             feedback.onTap()
                             selectedBot = it
                         },
+                        themeMode = themeMode,
+                        onCycleTheme = {
+                            feedback.onTap()
+                            val next = themeMode.next()
+                            themeMode = next
+                            firebase.saveThemeMode(next)
+                        },
                         currentNick = currentNick,
+                        firebase = firebase,
                         feedback = feedback,
                         onOpenAuth = {
                             feedback.onTap()
@@ -64,6 +81,10 @@ fun App() {
                         onOpenRules = {
                             feedback.onTap()
                             showRulesDialog = true
+                        },
+                        onOpenPrivacy = {
+                            feedback.onTap()
+                            showPrivacyDialog = true
                         },
                         onStartBot = {
                             feedback.onTap()
@@ -127,6 +148,7 @@ fun App() {
                 }
 
                 is AppScreen.PlacementForOnline -> {
+                    var onlineBusy by remember { mutableStateOf(false) }
                     PlacementScreen(
                         modeSubtitle = if (s.joiningTable == null) {
                             "Založení online stolu 1v1"
@@ -134,14 +156,21 @@ fun App() {
                             "Připojení ke stolu: ${s.joiningTable.hostNick}"
                         },
                         feedback = feedback,
-                        onBack = { screen = AppScreen.OnlineLobby },
+                        onBack = {
+                            if (!onlineBusy) {
+                                screen = AppScreen.OnlineLobby
+                            }
+                        },
                         onFleetLocked = { lockedFleet ->
+                            if (onlineBusy) return@PlacementScreen
                             scope.launch {
+                                onlineBusy = true
                                 val result = if (s.joiningTable == null) {
                                     firebase.createTable(lockedFleet)
                                 } else {
                                     firebase.joinTable(s.joiningTable.id, lockedFleet)
                                 }
+                                onlineBusy = false
                                 result.onSuccess { tbl ->
                                     screen = AppScreen.OnlineBattle(tbl, lockedFleet)
                                 }.onFailure { err ->
@@ -165,6 +194,7 @@ fun App() {
                 is AppScreen.Leaderboard -> {
                     LeaderboardScreen(
                         firebase = firebase,
+                        currentNick = currentNick,
                         onBack = { screen = AppScreen.Home }
                     )
                 }
@@ -176,12 +206,17 @@ fun App() {
                     credentialBridge = credentialBridge,
                     currentNick = currentNick,
                     onDismiss = { showAuthDialog = false },
+                    onOpenPrivacy = { showPrivacyDialog = true },
                     onAccountChanged = { updatedNick -> currentNick = updatedNick }
                 )
             }
 
             if (showRulesDialog) {
                 RulesDialog(onDismiss = { showRulesDialog = false })
+            }
+
+            if (showPrivacyDialog) {
+                LegalPrivacyDialog(onDismiss = { showPrivacyDialog = false })
             }
 
             if (globalError != null) {
@@ -200,19 +235,32 @@ fun App() {
     }
 }
 
+private fun difficultyIcon(diff: BotDifficulty): String = when (diff) {
+    BotDifficulty.NOVACEK -> "⚓"
+    BotDifficulty.LOVEC -> "🧭"
+    BotDifficulty.ADMIRAL -> "🎖️"
+}
+
 @Composable
 private fun HomeScreen(
     selectedDifficulty: BotDifficulty,
     onSelectDifficulty: (BotDifficulty) -> Unit,
+    themeMode: ThemeMode,
+    onCycleTheme: () -> Unit,
     currentNick: String?,
+    firebase: FirebaseService,
     feedback: FeedbackController,
     onOpenAuth: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenPrivacy: () -> Unit,
     onStartBot: () -> Unit,
     onOpenOnline: () -> Unit,
     onOpenLeaderboard: () -> Unit
 ) {
     val palette = LocalPaperPalette.current
+    val (totalLocalWins, bestLocalShots) = remember(currentNick) {
+        firebase.loadTotalLocalSummary()
+    }
 
     Column(
         modifier = Modifier
@@ -227,28 +275,44 @@ private fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     onClick = onOpenRules,
-                    modifier = Modifier.heightIn(min = 40.dp),
+                    modifier = Modifier.heightIn(min = 42.dp),
                     shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text("📖 Pravidla", maxLines = 1, softWrap = false)
+                    Text("📖 Pravidla", fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
                 SoundToggleButton(feedback = feedback)
+                OutlinedButton(
+                    onClick = onCycleTheme,
+                    modifier = Modifier.heightIn(min = 42.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = themeMode.badge,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.width(6.dp))
 
             OutlinedButton(
                 onClick = onOpenAuth,
-                modifier = Modifier.heightIn(min = 40.dp),
+                modifier = Modifier.heightIn(min = 42.dp),
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = if (currentNick != null) "👤 $currentNick" else "👤 Přihlášení",
+                    text = if (currentNick != null) "👤 $currentNick" else "👤 Účet",
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -259,45 +323,96 @@ private fun HomeScreen(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "Lodě PM",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary,
+                                    MaterialTheme.colorScheme.primary
+                                )
+                            )
+                        )
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Klasická námořní bitva na čtverečkovaném papíru 10×10",
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    ShipSilhouetteMini(ShipKind.CRUISER_T, 0, 13.dp, palette.penBlue)
-                    ShipSilhouetteMini(ShipKind.DESTROYER_3, 0, 13.dp, palette.penBlue)
-                    ShipSilhouetteMini(ShipKind.FRIGATE_2, 0, 13.dp, palette.penBlue)
-                    ShipSilhouetteMini(ShipKind.SUBMARINE_1, 0, 13.dp, palette.penBlue)
+                    Text(
+                        text = "Lodě PM",
+                        fontSize = 29.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Klasická námořní bitva propiskou na papíru 10×10",
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.paperBackground,
+                        modifier = Modifier.border(
+                            width = 1.dp,
+                            color = palette.gridMajorLine.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ShipSilhouetteMini(ShipKind.CRUISER_T, 0, 13.dp, palette.penBlue)
+                            ShipSilhouetteMini(ShipKind.DESTROYER_3, 0, 13.dp, palette.penBlue)
+                            ShipSilhouetteMini(ShipKind.FRIGATE_2, 0, 13.dp, palette.penBlue)
+                            ShipSilhouetteMini(ShipKind.SUBMARINE_1, 0, 13.dp, palette.penBlue)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "1× Křižník T (4) • 2× Křižník (3) • 3× Torpédoborec (2) • 4× Ponorka (1)",
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (totalLocalWins > 0) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                        ) {
+                            val bestPart = if (bestLocalShots != null) " • Rekord: $bestLocalShots ran" else ""
+                            Text(
+                                text = "🏅 Moje výhry: $totalLocalWins$bestPart",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "1× Křižník T (4) • 2× Křižník (3) • 3× Torpédoborec (2) • 4× Ponorka (1)",
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 
@@ -305,8 +420,9 @@ private fun HomeScreen(
 
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
@@ -318,16 +434,27 @@ private fun HomeScreen(
 
                 BotDifficulty.entries.forEach { diff ->
                     val selected = diff == selectedDifficulty
+                    val localSt = remember(diff, totalLocalWins) { firebase.loadLocalStats(diff.key) }
                     Surface(
                         onClick = { onSelectDifficulty(diff) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(
+                                width = if (selected) 1.6.dp else 1.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                                },
+                                shape = RoundedCornerShape(14.dp)
+                            ),
                         shape = RoundedCornerShape(14.dp),
                         color = if (selected) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
                         }
                     ) {
                         Row(
@@ -338,7 +465,23 @@ private fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(diff.title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${difficultyIcon(diff)} ${diff.title}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                    if (localSt.wins > 0 || localSt.losses > 0) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "(${localSt.wins}V / ${localSt.losses}P)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = diff.subtitle,
                                     fontSize = 12.sp,
@@ -399,7 +542,18 @@ private fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        TextButton(
+            onClick = onOpenPrivacy,
+            modifier = Modifier.heightIn(min = 40.dp)
+        ) {
+            Text(
+                text = "⚖️ Soukromí, podmínky a informace o aplikaci (GDPR)",
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
+        }
 
         Text(
             text = "© 2026 Created by Pavel Mareš",
@@ -413,7 +567,7 @@ private fun HomeScreen(
 private fun RulesDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pravidla papírových Lodí", fontWeight = FontWeight.Bold) },
+        title = { Text("📖 Pravidla papírových Lodí", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("• Hrací plocha: čtverečkovaný papír 10×10 (sloupce A až J, řádky 1 až 10).", fontSize = 13.sp)

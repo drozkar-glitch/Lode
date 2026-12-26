@@ -3,6 +3,7 @@
 package cz.mares.lode
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -11,15 +12,27 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import platform.AVFAudio.*
 import platform.Foundation.*
 import platform.UIKit.*
 
 @Composable
 actual fun rememberFeedbackController(bridge: PlatformBridge): FeedbackController {
-    return remember(bridge) {
+    val controller = remember(bridge) {
         IosFeedbackController(bridge)
     }
+    DisposableEffect(controller) {
+        onDispose {
+            controller.release()
+        }
+    }
+    return controller
 }
 
 private fun ByteArray.toNSDataSafe(): NSData {
@@ -38,6 +51,7 @@ private class IosFeedbackController(
     )
         private set
 
+    private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val playerPools = mutableMapOf<SoundEffectKind, List<AVAudioPlayer>>()
     private val poolCursors = mutableMapOf<SoundEffectKind, Int>()
 
@@ -54,18 +68,30 @@ private class IosFeedbackController(
         } catch (_: Throwable) {
         }
 
-        for (kind in SoundEffectKind.entries) {
-            try {
-                val nsData = NavalAudioSynthesizer.buildWav(kind).toNSDataSafe()
-                val instances = mutableListOf<AVAudioPlayer>()
-                repeat(2) {
-                    val p = AVAudioPlayer(data = nsData, error = null)
-                    p.prepareToPlay()
-                    instances.add(p)
+        // Synteza WAV vzorku na pozadi, aby studeny start UI na iOS nebyl blokovan
+        bgScope.launch {
+            val builtData = SoundEffectKind.entries.mapNotNull { kind ->
+                try {
+                    kind to NavalAudioSynthesizer.buildWav(kind)
+                } catch (_: Throwable) {
+                    null
                 }
-                playerPools[kind] = instances
-                poolCursors[kind] = 0
-            } catch (_: Throwable) {
+            }
+            withContext(Dispatchers.Main) {
+                for ((kind, wavBytes) in builtData) {
+                    try {
+                        val nsData = wavBytes.toNSDataSafe()
+                        val instances = mutableListOf<AVAudioPlayer>()
+                        repeat(2) {
+                            val p = AVAudioPlayer(data = nsData, error = null)
+                            p.prepareToPlay()
+                            instances.add(p)
+                        }
+                        playerPools[kind] = instances
+                        poolCursors[kind] = 0
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         }
     }
@@ -136,5 +162,18 @@ private class IosFeedbackController(
         play(SoundEffectKind.DEFEAT, volume = 0.85f)
         notificationGen.prepare()
         notificationGen.notificationOccurred(UINotificationFeedbackType.UINotificationFeedbackTypeError)
+    }
+
+    fun release() {
+        bgScope.cancel()
+        for (pool in playerPools.values) {
+            for (player in pool) {
+                try {
+                    player.stop()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        playerPools.clear()
     }
 }

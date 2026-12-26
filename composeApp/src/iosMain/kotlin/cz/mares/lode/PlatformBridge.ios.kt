@@ -9,6 +9,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.*
 
+private const val HTTP_TIMEOUT_SEC = 6.5
+
 @Composable
 actual fun rememberPlatformBridge(): PlatformBridge {
     return remember { IosPlatformBridge() }
@@ -42,7 +44,7 @@ private class IosPlatformBridge : PlatformBridge {
         }
         val request = NSMutableURLRequest.requestWithURL(nsUrl)
         request.setHTTPMethod(method)
-        request.setTimeoutInterval(10.0)
+        request.setTimeoutInterval(HTTP_TIMEOUT_SEC)
         request.setValue("application/json", forHTTPHeaderField = "Accept")
         if (overridePatch) {
             request.setValue("PATCH", forHTTPHeaderField = "X-HTTP-Method-Override")

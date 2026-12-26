@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -12,12 +13,30 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+private const val HTTP_TIMEOUT_MS = 6500
+
 @Composable
 actual fun rememberPlatformBridge(): PlatformBridge {
-    val appContext = LocalContext.current.applicationContext
+    if (LocalInspectionMode.current) {
+        return remember { PreviewPlatformBridge() }
+    }
+    val ctx = LocalContext.current
+    val appContext = ctx.applicationContext ?: ctx
     return remember(appContext) {
         AndroidPlatformBridge(appContext)
     }
+}
+
+private class PreviewPlatformBridge : PlatformBridge {
+    private val mem = mutableMapOf<String, String>()
+    override suspend fun httpGet(url: String): String? = null
+    override suspend fun httpPut(url: String, jsonBody: String): String? = null
+    override suspend fun httpPatch(url: String, jsonBody: String): String? = null
+    override suspend fun httpDelete(url: String): Boolean = false
+    override fun savePref(key: String, value: String) { mem[key] = value }
+    override fun loadPref(key: String): String? = mem[key]
+    override fun removePref(key: String) { mem.remove(key) }
+    override fun currentTimeMillis(): Long = 1798280000000L
 }
 
 private class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
@@ -30,8 +49,8 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 10000
+                connectTimeout = HTTP_TIMEOUT_MS
+                readTimeout = HTTP_TIMEOUT_MS
                 setRequestProperty("Accept", "application/json")
             }
             val code = conn.responseCode
@@ -61,8 +80,8 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
-                connectTimeout = 10000
-                readTimeout = 10000
+                connectTimeout = HTTP_TIMEOUT_MS
+                readTimeout = HTTP_TIMEOUT_MS
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
@@ -90,8 +109,8 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
         try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "DELETE"
-                connectTimeout = 10000
-                readTimeout = 10000
+                connectTimeout = HTTP_TIMEOUT_MS
+                readTimeout = HTTP_TIMEOUT_MS
             }
             conn.responseCode in 200..299
         } catch (_: Throwable) {
