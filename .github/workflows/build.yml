@@ -16,14 +16,14 @@ env:
   APP_NAME: "Lode"
   BUNDLE_ID: "cz.mares.lode"
   APP_VERSION: "1.0"
-  PUBLISH_TO_STORES: "false"
-  PUBLISH_GOOGLE: "false"
+  PUBLISH_TO_STORES: "true"
+  PUBLISH_GOOGLE: "true"
   PUBLISH_IOS: "false"
   PUBLISH_HUAWEI: "false"
-  PUBLISH_INTERNAL_ONLY: "false"
+  PUBLISH_INTERNAL_ONLY: "true"
   UPLOAD_GP_GRAPHICS: "false"
   FORCE_REFRESH_SCREENSHOTS: "false"
-  BUILD_IOS: "true"
+  BUILD_IOS: "false"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000 -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=3000"
 jobs:
@@ -217,7 +217,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_FULL: ${{ github.repository }}
-          RUN_CLI_PREVIEWS: "true"
+          RUN_CLI_PREVIEWS: "false"
         run: |
           python3 - << 'PYEOF'
           import os, re, io, glob, time, json, base64, shutil, zipfile, subprocess, urllib.request, urllib.parse
@@ -587,8 +587,8 @@ jobs:
           fi
   build-ios:
     name: iOS Release (.ipa & TestFlight)
-    runs-on: xcode-27
-    if: true
+    runs-on: macos-latest
+    if: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -684,7 +684,7 @@ jobs:
               bg = Image.new("RGBA", (1024, 1024), bg_rgb + (255,))
               return Image.alpha_composite(bg, rgba).convert("RGB")
           ANDR_NS = "{http://schemas.android.com/apk/res/android}"
-          res_roots = [d for d in ["composeApp/src/androidMain/res", "app/src/main/res"] if os.path.isdir(d)]
+          res_roots = [d for d in ["androidApp/src/main/res", "composeApp/src/androidMain/res", "app/src/main/res"] if os.path.isdir(d)]
           color_map = {}
           for rroot in res_roots:
               for vxml in glob.glob(os.path.join(rroot, "values*", "*.xml")):
@@ -901,7 +901,7 @@ jobs:
               return None
           base = None
           gradle_icon = os.path.join(icon_dir, "app-icon-1024.png")
-          for hi_cand in ["composeApp/src/androidMain/ic_launcher-playstore.png", "app/src/main/ic_launcher-playstore.png", gradle_icon]:
+          for hi_cand in ["androidApp/src/main/ic_launcher-playstore.png", "composeApp/src/androidMain/ic_launcher-playstore.png", "app/src/main/ic_launcher-playstore.png", gradle_icon]:
               if os.path.isfile(hi_cand) and os.path.getsize(hi_cand) > 1000:
                   try:
                       cand_im = flatten_icon(Image.open(hi_cand))
@@ -1273,3 +1273,4 @@ jobs:
         with:
           name: ${{ env.APP_NAME }}-iOS-IPA
           path: build/ios/ipa/*.ipa
+# Sync: 2026-12-26T18:39:47.841Z
